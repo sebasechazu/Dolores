@@ -317,6 +317,49 @@ def _global_memory():
     assert gm.search("") == gm.render()
 
 
+@check("historial: resumen por proyecto, sin rutas peligrosas ni mezclas entre proyectos")
+def _historial():
+    import shutil
+    from dolores import historial
+
+    tmp = Path(tempfile.mkdtemp(prefix="dolores-historial-"))
+    saved_env, saved_dir = os.environ.get("DOLORES_HISTORIAL"), historial.DIR
+    try:
+        os.environ["DOLORES_HISTORIAL"] = str(tmp)
+        historial.DIR = tmp
+        assert historial.append("proyecto-a", "Se decidió usar SQLite.   Queda migrar los tests.") == "guardado"
+        assert historial.append("proyecto-a", "Segundo resumen del mismo proyecto.") == "guardado"
+        file_a = (tmp / "proyecto-a.md")
+        assert file_a.exists(), "no escribió el archivo del proyecto"
+        texto = file_a.read_text(encoding="utf-8")
+        assert texto.count("# Historial de proyecto-a") == 1, "el encabezado se repitió"
+        assert "Se decidió usar SQLite. Queda migrar los tests." in texto, texto
+        assert historial.read("proyecto-a").count("## ") == 2, historial.read("proyecto-a")
+
+        # vacío: no escribe nada y no inventa una entrada
+        before = file_a.read_text(encoding="utf-8")
+        assert historial.append("proyecto-a", "   \n  ") == "vacío"
+        assert file_a.read_text(encoding="utf-8") == before, "un resumen vacío no debe tocar el archivo"
+
+        # project_id raro o vacío: nunca se usa para salir de memoria/historial
+        for bad in ["", "   ", "../fuera", "a/b", "..", "C:/Windows/system32", "proyecto a", None]:
+            assert historial.append(bad, "no debe existir") == "error", f"aceptó: {bad!r}"
+            assert historial.read(bad) == "Sin historial.", f"leyó: {bad!r}"
+        assert sorted(p.name for p in tmp.iterdir()) == ["proyecto-a.md"], "se escribieron archivos de más"
+
+        # aislamiento entre proyectos
+        assert historial.append("proyecto-b", "Resumen que es solo del proyecto B.") == "guardado"
+        assert "proyecto-b" not in historial.read("proyecto-a"), "el resumen de B aparece en A"
+        assert "solo del proyecto B" in historial.read("proyecto-b")
+        assert historial.read("proyecto-c") == "Sin historial."
+    finally:
+        os.environ.pop("DOLORES_HISTORIAL", None)
+        if saved_env is not None:
+            os.environ["DOLORES_HISTORIAL"] = saved_env
+        historial.DIR = saved_dir
+        shutil.rmtree(tmp, ignore_errors=True)  # el historial real de ningún proyecto se toca
+
+
 @check("automejora: aprobación obligatoria si toca archivos de seguridad")
 def _selfmod():
     from dolores import selfmod

@@ -29,7 +29,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import global_memory, lowpower, quick, selfmod, usage
+from . import global_memory, historial, lowpower, quick, selfmod, usage
 from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
 from .project_manager import Project, ProjectError, ProjectRegistry, append_error, read_agents_md, write_section
 
@@ -66,6 +66,13 @@ REMEMBER_SCHEMA = {
         "text": {"type": "string", "description": "Una línea, máximo 160 caracteres."},
     },
     "required": ["section", "text"],
+}
+RESUMEN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "resumen": {"type": "string", "description": "Resumen de hasta cinco líneas en español."},
+    },
+    "required": ["resumen"],
 }
 SEARCH_SCHEMA = {
     "type": "object",
@@ -171,6 +178,25 @@ class Brain:
         await self.jobs.put(None)
         await asyncio.wait({self.worker}, timeout=10)
 
+    async def resumir(self) -> None:
+        """Pide el resumen de la conversación al mismo cerebro, en silencio, antes de cerrar.
+
+        Va por el camino normal de turnos (el mismo cliente) con ganchos mudos: el cierre de la
+        sesión no debe hablarle al usuario. Si algo falla, se traga la excepción: el cierre sigue.
+        """
+        async def nop(*_args, **_kwargs) -> None:
+            return None
+
+        try:
+            await self._submit(
+                "<cierre_de_conversacion>Escribí un resumen de hasta cinco líneas, en español, de lo que se "
+                "decidió y lo que quedó pendiente en esta conversación del proyecto activo, y llamá una sola "
+                "vez a la herramienta `guardar_resumen` con ese resumen. No le digas nada al usuario.</cierre_de_conversacion>",
+                UIHooks(on_text=nop, on_contract=nop, on_report=nop),
+            )
+        except Exception as e:  # resumir es un extra: nunca puede impedir cerrar la sesión
+            print(f"[historial] no pude resumir {self.project.project_id}: {e}", flush=True)
+
     # ------------------------------------------------------------------ tarea dueña del cliente
 
     async def _submit(self, text: str, ui: UIHooks) -> str:
@@ -212,7 +238,8 @@ class Brain:
             allowed_tools=[*READ_ONLY_TOOLS, "mcp__dolores__issue_contract", "mcp__dolores__write_memory",
                            "mcp__dolores__remember", "mcp__dolores__buscar_memoria",
                            "mcp__dolores__forget", "mcp__dolores__switch_project",
-                           "mcp__dolores__run_check", "mcp__dolores__git_commit", "mcp__dolores__restart_self"],
+                           "mcp__dolores__run_check", "mcp__dolores__git_commit", "mcp__dolores__restart_self",
+                           "mcp__dolores__guardar_resumen"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MINIMAX_MODEL if low else MODEL,
             env=executor_env() if low else {},
@@ -353,7 +380,16 @@ class Brain:
             self.thread.restart_request = True
             return _result("ok: me reinicio al terminar de hablar (unos 15 segundos)")
 
-        return [remember, buscar_memoria, forget, switch_project, run_check_tool, git_commit, restart_self]
+        @tool("guardar_resumen", (
+            "Guarda en el historial del proyecto activo un resumen de la conversación que se está cerrando: "
+            "qué se decidió y qué quedó pendiente. Lo usa el sistema al cerrar: llamala una sola vez con el "
+            "resumen en español, de hasta cinco líneas, y no digas nada más."
+        ), RESUMEN_SCHEMA)
+        async def guardar_resumen(args: dict) -> dict:
+            return _result(historial.append(self.project.project_id, str(args.get("resumen", ""))))
+
+        return [remember, buscar_memoria, forget, switch_project, run_check_tool, git_commit, restart_self,
+                guardar_resumen]
 
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)

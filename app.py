@@ -320,8 +320,12 @@ def _explain(e: Exception) -> str:
 
 @cl.on_chat_end
 async def on_chat_end() -> None:
-    """Cierra las sesiones de Claude Code de cada proyecto de esta conversación."""
+    """Resume y después cierra las sesiones de Claude Code de cada proyecto de esta conversación."""
     state = cl.user_session.get("state") or {}
     for thread in state.get("threads", {}).values():
         if thread.brain:
+            try:
+                await thread.brain.resumir()  # el historial se escribe antes de perder la sesión
+            except Exception as e:  # resumir es un extra: el cierre no puede quedar colgado por eso
+                print(f"[historial] no pude resumir: {e}", flush=True)
             await thread.brain.close()
