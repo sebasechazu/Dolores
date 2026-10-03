@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T22:17:22Z
+last_sync: 2026-10-03T22:19:52Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -88,6 +88,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Etiquetas de Claude y MiniMax reemplazadas por Dolores y Ejecutor en la interfaz | Aplicado al reiniciar.
-Archivos: app.py, public/dolores.js
+**C-0001** · ok · Etiquetas de medidores restauradas a Claude y MiniMax | Aplicado al reiniciar.
+Archivos: public/dolores.js
 <!-- DOLORES:END handoff -->
