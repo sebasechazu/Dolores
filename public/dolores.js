@@ -245,7 +245,8 @@
   // Chainlit monta su app de forma asíncrona: asegurar el escenario aunque re-renderice
   new MutationObserver(build).observe(document.documentElement, { childList: true, subtree: true });
   if (document.readyState !== "loading") build(); else document.addEventListener("DOMContentLoaded", build);
-  // Recién vuelto de un reinicio: reabrir el micrófono solo. En la ventana nativa (dolores_app.py) el permiso
-  // ya está concedido; en un navegador común puede exigir un toque y entonces queda "Volví · tocá para seguir".
-  if (returning) setTimeout(() => { if (returning && !active) toggle(); }, 2500);
+  // Abrir el micrófono solo: tras un reinicio, y al iniciar cuando es la ventana nativa (dolores_app.py), donde
+  // el permiso ya está concedido y pywebview inyecta window.pywebview. En un navegador común puede exigir un
+  // toque y entonces queda "Volví · tocá para seguir" / "Tocá para hablar".
+  setTimeout(() => { if ((returning || window.pywebview) && !active) toggle(); }, 2500);
 })();

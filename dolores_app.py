@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -78,6 +79,28 @@ def apagar(proceso: subprocess.Popen | None) -> None:
     )
 
 
+def _vigilar(estado: dict, ventana_viva) -> None:
+    """Hilo vigía: si el servidor queda caído un buen rato y nadie lo va a levantar, lo levanta.
+
+    Cubre la carrera de abrir la ventana justo mientras otra se está cerrando: el puerto todavía
+    responde, no se lanza supervisor, y un segundo después el servidor viejo muere y la ventana
+    queda conectada a nada. Un reinicio normal no dispara esto: el supervisor sigue vivo y relanza
+    chainlit en pocos segundos.
+    """
+    caido_desde = None
+    while ventana_viva():
+        time.sleep(2)
+        if puerto_abierto():
+            caido_desde = None
+            continue
+        caido_desde = caido_desde or time.monotonic()
+        proceso = estado.get("proceso")
+        supervisor_vivo = proceso is not None and proceso.poll() is None
+        if not supervisor_vivo and time.monotonic() - caido_desde > 8:
+            estado["proceso"] = levantar_supervisor()
+            caido_desde = None
+
+
 def main() -> int:
     # Audio sin gesto del usuario y micrófono concedido sin preguntar.
     os.environ.setdefault(
@@ -87,19 +110,23 @@ def main() -> int:
 
     import webview  # importado acá: el módulo se puede importar sin abrir nada
 
-    proceso = levantar_supervisor()
+    estado = {"proceso": levantar_supervisor()}
     if not esperar_servidor():
         print(f"Dolores no levantó el servidor en el puerto {PORT}. Revisá el log: {LOG}", file=sys.stderr)
-        apagar(proceso)
+        apagar(estado["proceso"])
         return 1
 
-    webview.create_window("Dolores", URL, width=1000, height=760, min_size=(480, 520),
-                          background_color="#0f0e0d")
+    ventana = webview.create_window("Dolores", URL, width=1000, height=760, min_size=(480, 520),
+                                    background_color="#0f0e0d")
+    abierta = {"si": True}
+    ventana.events.closed += lambda: abierta.update(si=False)
+    threading.Thread(target=_vigilar, args=(estado, lambda: abierta["si"]), daemon=True).start()
     webview.start(
         storage_path=str(Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Dolores" / "webview"),
         private_mode=False,
     )
-    apagar(proceso)
+    abierta["si"] = False
+    apagar(estado["proceso"])  # el último supervisor que lanzó este proceso, no el del arranque
     return 0
 
 

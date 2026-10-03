@@ -380,6 +380,11 @@ async def on_audio_start() -> bool:
     if aviso := st.pop("volvi", None):  # recién reiniciada: el aviso va en voz alta, no el sonido ni la pregunta
         st["greeted"] = True
         asyncio.create_task(say(aviso))
+    elif not st.get("saludada"):  # primera vez que abre el micrófono en esta sesión: bienvenida hablada
+        st["saludada"] = st["greeted"] = True
+        project = _active()
+        asyncio.create_task(say(f"Hola, Sebastián. Estoy lista. Proyecto activo: {project.project_id}." if project
+                                else "Hola, Sebastián. ¿Qué proyecto abrimos?"))
     elif _active():
         # Un sonido corto en vez de una frase: no tapa al usuario si empieza a hablar enseguida.
         # No cuenta para el half-duplex: dura menos que lo mínimo que el detector toma como voz.
