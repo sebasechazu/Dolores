@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T23:25:54Z
+last_sync: 2026-10-03T23:46:05Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -90,6 +90,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Agregué verificación de hablante por voz: perfil con resemblyzer, enroll_pcm, verify_pcm y bloqueo en app.py | Aplicado al reiniciar.
-Archivos: app.py, dolores/intents.py, dolores/turns.py, requirements.txt, dolores/voice_id.py
+**C-0001** · ok · app.py saluda con 'Hola.' y corta cuando el hablante no es reconocido | Aplicado al reiniciar.
+Archivos: app.py
 <!-- DOLORES:END handoff -->
