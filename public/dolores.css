@@ -107,7 +107,7 @@
 
 /* ---------- composición solo-voz: el orbe es el centro de la pantalla ---------- */
 #dolores-stage { gap: 30px; padding-bottom: 96px; }  /* deja aire para el pie */
-#dolores-orb { --size: min(58vw, 44vh, 300px); }
+#dolores-orb { --size: min(75vw, 58vh, 460px); }
 #dolores-stage .status { font-size: 14px; letter-spacing: .28em; transition: color .4s ease; }
 #dolores-stage[data-state="listening"] .status { color: hsl(var(--primary) / .9); }
 #dolores-stage[data-state="speaking"] .status { color: hsl(var(--foreground) / .85); }
