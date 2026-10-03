@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -109,21 +110,40 @@ async def say(text: str, speak: bool = True) -> None:
         await speaker.finish()
 
 
+def _mentioned_projects(text: str) -> list[str]:
+    """Proyectos registrados nombrados en la frase ("tienda online" == "tienda-online")."""
+    text = intents.strip_leading(text)  # "Dolores, ..." es un vocativo, no el proyecto dolores
+    spoken = " " + re.sub(r"[^a-z0-9ñ]+", " ", text.lower()) + " "
+    return [pid for pid in registry.all() if f" {pid.replace('-', ' ')} " in spoken]
+
+
+async def _switch_to(new: Project, speak: bool) -> None:
+    _activate(new)
+    pending = _thread(new).pending_contract
+    extra = f" Hay un contrato pendiente de aprobación: {pending['contract_id']}." if pending else ""
+    await say(f"Proyecto {new.project_id} activo.{extra}", speak)
+
+
 async def handle(text: str, speak: bool) -> None:
     async with _state()["lock"]:  # voz y texto no se pisan
         project = _active()
         thread = _thread(project) if project else None
         intent = intents.parse(text, pending_approval=bool(thread and thread.pending_contract))
+        print(f"[intent] {intent.kind} {intent.arg!r} <- {text!r}", flush=True)
+
+        if intent.kind == "switch_maybe":  # "metete en X": solo si X es un proyecto registrado
+            try:
+                registry.resolve(intent.arg)
+                intent = intents.Intent("switch", intent.arg)
+            except ProjectError:
+                intent = intents.Intent("chat", text)
 
         if intent.kind == "switch":
             try:
                 new = registry.resolve(intent.arg)
             except ProjectError as e:
                 return await say(f"{e}. Decime el nombre registrado o la ruta absoluta.", speak)
-            _activate(new)
-            pending = _thread(new).pending_contract
-            extra = f" Hay un contrato pendiente de aprobación: {pending['contract_id']}." if pending else ""
-            return await say(f"Proyecto {new.project_id} activo.{extra}", speak)
+            return await _switch_to(new, speak)
 
         if intent.kind == "where":
             return await say(f"Estamos en {project.project_id}." if project else "No hay proyecto activo.", speak)
@@ -145,7 +165,12 @@ async def handle(text: str, speak: bool) -> None:
             return await say(f"Deshice: {undone[:80]}. Decime reiniciate para aplicarlo.", speak)
 
         if not project:
-            return await say("No hay proyecto activo. Decime cuál abrir.", speak)
+            # Sin proyecto el cerebro no puede actuar: si la frase nombra UN proyecto registrado, entrar ahí
+            mentioned = _mentioned_projects(text)
+            if len(mentioned) == 1:
+                return await _switch_to(registry.resolve(mentioned[0]), speak)
+            names = ", ".join(registry.all()) or "ninguno"
+            return await say(f"No hay proyecto activo. Tengo: {names}. ¿Cuál abro?", speak)
 
         await ui_state("thinking")
         reply = cl.Message(content="", author="Dolores")
@@ -168,6 +193,10 @@ async def handle(text: str, speak: bool) -> None:
             await reply.send()
             if speaker:
                 await speaker.finish()
+
+        if thread.switch_request:  # Dolores pidió cambiar de proyecto (ya validado contra el registro)
+            target, thread.switch_request = thread.switch_request, None
+            await _switch_to(target, speak)
 
 
 # ------------------------------------------------------------------ ciclo de vida Chainlit
@@ -227,6 +256,7 @@ async def on_audio_chunk(chunk: cl.InputAudioChunk) -> None:
 async def _process_utterance(pcm: bytes) -> None:
     await ui_state("thinking")
     text = await voice.transcribe_pcm(pcm)
+    print(f"[voz] escuché: {text!r}", flush=True)
     if not text:
         return await ui_state("listening")
     await ui_state("thinking", text, who="user")

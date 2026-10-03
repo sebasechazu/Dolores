@@ -14,8 +14,11 @@ import traceback
 from pathlib import Path
 
 os.environ["DOLORES_HOME"] = tempfile.mkdtemp(prefix="dolores-selftest-")  # nunca tocar el registro real
+os.environ["DOLORES_MEMORY"] = os.path.join(os.environ["DOLORES_HOME"], "global.md")  # ni la memoria real
 
 FAILURES: list[str] = []
+if __name__ == "__main__":
+    print("Autotest de Dolores")
 
 
 def check(name: str):
@@ -33,7 +36,7 @@ def check(name: str):
 @check("todos los módulos importan")
 def _imports():
     import app  # noqa: F401  (registra handlers de Chainlit, no arranca el servidor)
-    from dolores import executor, intents, project_manager, selfmod, strategist, voice  # noqa: F401
+    from dolores import executor, global_memory, intents, project_manager, selfmod, strategist, voice  # noqa: F401
 
 
 @check("aislamiento: no se puede salir de la raíz del proyecto")
@@ -117,14 +120,21 @@ def _intents():
         "trabajemos en C:/x/mi-repo, por favor": ("switch", "C:/x/mi-repo"),
         "¿En qué proyecto estoy?": ("where", ""),
         "listá los proyectos": ("list", ""),
-        "cambiá a TypeScript el servicio": ("chat", None),
+        # la transcripción puede normalizar el voseo, sumar vocativos o cambiar el verbo
+        "Abre el proyecto Dolores.": ("switch", "Dolores"),
+        "Dolores, abrí el proyecto dolores": ("switch", "dolores"),
+        "Quiero que te metas al proyecto Dolores": ("switch", "Dolores"),
+        "Bueno, entrá al proyecto tienda online por favor": ("switch", "tienda online"),
+        "Metete en dolores": ("switch_maybe", "dolores"),  # sin "proyecto": solo si está registrado
+        "cambiá a TypeScript el servicio": ("switch_maybe", None),  # no es un proyecto: la app lo manda al cerebro
+        "arreglá el login": ("chat", None),
         "reiniciate": ("restart", ""),
         "deshacé el último cambio": ("undo", ""),
     }
     for text, (kind, arg) in cases.items():
         got = parse(text, pending_approval=False)
         assert got.kind == kind, f"{text!r} -> {got}"
-        if arg is not None and kind != "chat":
+        if arg is not None:
             assert got.arg == arg, f"{text!r} -> {got}"
     assert parse("Sí, dale", pending_approval=True).kind == "approve"
     assert parse("sí, arreglá el login", pending_approval=False).kind == "chat"
@@ -157,6 +167,25 @@ def _vad():
     assert len(found) == 1, len(found)
 
 
+@check("memoria global: tope, sin duplicados, sin rutas ni nombres de proyecto")
+def _global_memory():
+    from dolores import global_memory as gm
+    assert gm.remember("preferencias", "Respuestas de una sola frase", ["tienda-online"]) == "guardado"
+    assert gm.remember("preferencias", "respuestas de una sola frase.", []) == "ya lo sabía"
+    for bad, projects in [("Usar C:/repos/x para todo", []), ("En tienda-online usamos Zod", ["tienda-online"]),
+                          ("x" * 200, [])]:
+        try:
+            gm.remember("lecciones", bad, projects)
+            raise AssertionError(f"aceptó: {bad[:40]}")
+        except gm.GlobalMemoryError:
+            pass
+    for i in range(gm.MAX_PER_SECTION + 5):
+        gm.remember("lecciones", f"Lección número {i}")
+    rendered = gm.render()
+    assert "Lección número 0" not in rendered and f"Lección número {gm.MAX_PER_SECTION + 4}" in rendered
+    assert gm.forget("una sola frase") == 1 and "una sola frase" not in gm.render()
+
+
 @check("automejora: el repo de Dolores siempre exige aprobación")
 def _selfmod():
     from dolores import selfmod
@@ -167,6 +196,5 @@ def _selfmod():
 
 
 if __name__ == "__main__":
-    print("Autotest de Dolores")
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)

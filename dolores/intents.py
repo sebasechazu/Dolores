@@ -1,44 +1,69 @@
-"""Intents deterministas: el cambio de proyecto NUNCA pasa por el LLM (más rápido y más seguro)."""
+"""Intents deterministas: el cambio de proyecto NUNCA pasa por el LLM (más rápido y más seguro).
+
+La transcripción puede devolver voseo ("abrí"), tuteo ("abre"), infinitivo ("abrir") o subjuntivo
+("que abras"): MiniMax tiende a normalizar el voseo. Por eso los verbos aceptan todas las formas.
+"""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 
-_SWITCH = re.compile(
-    r"^(?:/project\s+(?P<a>.+)"
-    r"|(?:abr[ií]|activ[aá]|carg[aá]|cambi[aá]\s+(?:al?|de)|pas[aá](?:te)?\s+al?|trabajemos\s+en)\s+"
-    r"(?:el\s+)?proyecto\s+(?P<b>.+)"
-    r"|trabajemos\s+en\s+(?P<c>[A-Za-z]:[\\/].+|/.+))$",
-    re.I,
+# Verbos de "ir a un proyecto", en todas las formas que puede devolver la transcripción
+_GO = (
+    r"(?:abr[ií](?:me)?|abre(?:me)?|abrir|abras|"
+    r"activ[aá]|activar|actives|carg[aá]|cargar|cargues|"
+    r"cambi[aá](?:te)?|cambiar(?:te)?|cambies|pas[aá](?:te)?|pasar(?:te)?|pases|"
+    r"entr[aá]|entrar|entres|met[eé]te|meterte|metas|"
+    r"and[aá]|anda|ir|vayas|vamos|"
+    r"pon[eé]te|ponerte|ponte|pongas|us[aá]|usar|uses|"
+    r"trabaj[aá]|trabajar|trabajes|trabajemos)"
 )
+# "Dolores, ...", "bueno, ...", "quiero que te ...", "podés ..." al principio de la frase
+_LEADING = re.compile(
+    r"^(?:(?:dolores|bueno|ok(?:ey)?|eh+|che|a\s+ver|por\s+favor|porfa)[\s,]+)+", re.I)
+_REQUEST = r"(?:(?:quiero|necesito)\s+que\s+|pod[eé]s\s+|puedes\s+|vas\s+a\s+)?(?:te\s+)?"
+
+_SWITCH_EXPLICIT = re.compile(rf"^(?:/project\s+(?P<a>.+)|{_REQUEST}{_GO}\b.*?\bproyecto\s+(?P<b>.+))$", re.I)
+_SWITCH_PATH = re.compile(rf"^{_REQUEST}{_GO}\s+(?:a|al|en|el)?\s*(?P<c>[A-Za-z]:[\\/].+|/.+)$", re.I)
+_SWITCH_MAYBE = re.compile(rf"^{_REQUEST}{_GO}\s+(?:a\s+la|a|al|en|el|la)\s+(?P<d>.+)$", re.I)
+
 _WHERE = re.compile(r"^(?:/where|.*\b(?:en\s+qu[eé]\s+proyecto|d[oó]nde)\s+(?:estoy|estamos)\b.*)$", re.I)
 _LIST = re.compile(r"^(?:/projects|.*\blist[aá](?:me)?\s+(?:los\s+)?proyectos\b.*)$", re.I)
 _RESTART = re.compile(r"^(?:/restart|reinici[aá]te|reinicia(?:r)?(?:te)?|aplic[aá]\s+los\s+cambios)\b", re.I)
-_UNDO = re.compile(r"^(?:/undo|deshac[eé]|revert[ií])\s+(?:el\s+)?[uú]ltimo\s+cambio\b", re.I)
-_YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|ejecutalo|aprobado)\b", re.I)
+_UNDO = re.compile(r"^(?:/undo|deshac[eé]|deshaz|revert[ií]|revierte)\s+(?:el\s+)?[uú]ltimo\s+cambio\b", re.I)
+_YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|hazlo|ejecutalo|ejecútalo|aprobado)\b", re.I)
 _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)
 
 
 @dataclass
 class Intent:
-    kind: str  # switch | where | list | restart | undo | approve | reject | chat
+    # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
+    # | restart | undo | approve | reject | chat
+    kind: str
     arg: str = ""
 
 
+def _clean_name(arg: str) -> str:
+    if re.match(r"^([A-Za-z]:)?[\\/]", arg):  # ruta: solo quitar la cola hablada
+        return re.split(r",\s*", arg, maxsplit=1)[0].strip()
+    arg = re.split(r",|\s+(?:por\s+favor|porfa|dale|ahora|ya|para)\b", arg, maxsplit=1, flags=re.I)[0]
+    return arg.strip().strip("\"'")
+
+
+def strip_leading(text: str) -> str:
+    """Quita puntuación de los bordes y vocativos/muletillas iniciales ("Dolores, bueno, ...")."""
+    return _LEADING.sub("", text.strip().rstrip(".!?¿¡ ").lstrip("¿¡ ")).strip()
+
+
 def parse(text: str, pending_approval: bool) -> Intent:
-    t = text.strip().rstrip(".!?¿¡ ").lstrip("¿¡ ")
+    t = strip_leading(text)
     if pending_approval:
         if _YES.match(t):
             return Intent("approve")
         if _NO.match(t):
             return Intent("reject")
-    if m := _SWITCH.match(t):
-        arg = next(g for g in m.groups() if g)
-        if re.match(r"^([A-Za-z]:)?[\\/]", arg):  # ruta: solo quitar la cola hablada
-            arg = re.split(r",\s*", arg, maxsplit=1)[0]
-        else:  # nombre hablado: sin muletillas
-            arg = re.split(r",|\s+(?:por\s+favor|porfa|dale|ahora|ya)\b", arg, maxsplit=1, flags=re.I)[0]
-        return Intent("switch", arg.strip())
+    if m := _SWITCH_EXPLICIT.match(t) or _SWITCH_PATH.match(t):
+        return Intent("switch", _clean_name(next(g for g in m.groups() if g)))
     if _RESTART.match(t):
         return Intent("restart")
     if _UNDO.match(t):
@@ -47,4 +72,6 @@ def parse(text: str, pending_approval: bool) -> Intent:
         return Intent("where")
     if _LIST.match(t):
         return Intent("list")
+    if m := _SWITCH_MAYBE.match(t):
+        return Intent("switch_maybe", _clean_name(m.group("d")))
     return Intent("chat", text)

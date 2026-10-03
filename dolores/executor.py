@@ -216,7 +216,8 @@ async def _execute(contract: dict, project: Project, strict: bool = False) -> Ex
 
     # 2) Auditoría: lo que MiniMax tocó vs. lo que el contrato permitía (git es la verdad, no su relato)
     # agents.md lo escribe el backend: no es trabajo de MiniMax y no debe parecer una violación
-    changed = [f for f in (await _git_changed(project) or claimed) if f != "agents.md"]
+    changed = [f for f in (await _git_changed(project) or claimed)
+               if f != "agents.md" and not f.replace("\\", "/").startswith("memoria/")]  # memoria: la escribe Dolores
     allowed = set(contract.get("files_allowed", []))
     outside = [f for f in changed if allowed and f.replace("\\", "/") not in allowed]
     if outside and strict:  # en el repo de Dolores no se tolera: el cambio se revierte

@@ -28,9 +28,9 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import selfmod
+from . import global_memory, selfmod
 from .executor import ExecutionReport, execute_contract
-from .project_manager import Project, ProjectError, append_error, read_agents_md, write_section
+from .project_manager import Project, ProjectError, ProjectRegistry, append_error, read_agents_md, write_section
 
 MODEL = os.getenv("DOLORES_MODEL", "sonnet")  # alias de Claude Code: la última Sonnet de tu plan
 EFFORT = os.getenv("DOLORES_EFFORT", "medium")  # voz => latencia baja
@@ -57,6 +57,14 @@ CONTRACT_SCHEMA = {
         "risk": {"type": "string", "enum": ["low", "high"]},
     },
     "required": ["objective", "steps", "files_allowed", "success_criteria", "validate_commands", "risk"],
+}
+REMEMBER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "section": {"type": "string", "enum": list(global_memory.SECTIONS)},
+        "text": {"type": "string", "description": "Una línea, máximo 160 caracteres."},
+    },
+    "required": ["section", "text"],
 }
 MEMORY_SCHEMA = {
     "type": "object",
@@ -112,6 +120,7 @@ class ProjectThread:
     attempts: int = 0
     pending_contract: dict | None = None
     brain: "Brain | None" = None
+    switch_request: Project | None = None  # lo ejecuta la app al terminar el turno
 
 
 def _result(text: str, error: bool = False) -> dict[str, Any]:
@@ -125,6 +134,7 @@ class Brain:
         self.project, self.thread = project, thread
         self.ui: UIHooks | None = None
         self.agents_digest: str | None = None
+        self.memory_digest: str | None = None
         self.jobs: asyncio.Queue = asyncio.Queue()
         self.worker = asyncio.create_task(self._run())
 
@@ -176,7 +186,8 @@ class Brain:
             raise error from e
 
     def _options(self) -> ClaudeAgentOptions:
-        server = create_sdk_mcp_server("dolores", tools=[self._contract_tool(), self._memory_tool()])
+        server = create_sdk_mcp_server(
+            "dolores", tools=[self._contract_tool(), self._memory_tool(), *self._global_memory_tools()])
         return ClaudeAgentOptions(
             system_prompt=SYSTEM_PROMPT,
             cwd=str(self.project.root),
@@ -184,7 +195,8 @@ class Brain:
             strict_mcp_config=True,
             mcp_servers={"dolores": server},
             tools=READ_ONLY_TOOLS,
-            allowed_tools=[*READ_ONLY_TOOLS, "mcp__dolores__issue_contract", "mcp__dolores__write_memory"],
+            allowed_tools=[*READ_ONLY_TOOLS, "mcp__dolores__issue_contract", "mcp__dolores__write_memory",
+                           "mcp__dolores__remember", "mcp__dolores__forget", "mcp__dolores__switch_project"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MODEL,
             effort=EFFORT,
@@ -220,16 +232,60 @@ class Brain:
         return "".join(spoken)
 
     def _project_context(self) -> str:
-        """agents.md entra a la conversación solo cuando cambió: no se repite en cada turno."""
+        """agents.md y la memoria global entran a la conversación solo cuando cambiaron."""
+        parts = []
+        memory = global_memory.render()
+        memory_digest = hashlib.sha256(memory.encode()).hexdigest()
+        if memory and memory_digest != self.memory_digest:  # puede cambiar desde otro proyecto
+            parts.append(memory)
+        self.memory_digest = memory_digest
         content = read_agents_md(self.project)
         digest = hashlib.sha256(content.encode()).hexdigest()
-        if digest == self.agents_digest:
-            return ""
+        if digest != self.agents_digest:
+            parts.append(f"<active_project>\nproject_id: {self.project.project_id}\nproject_path: {self.project.root}\n"
+                         f"<agents_md>\n{content}\n</agents_md>\n</active_project>")
         self.agents_digest = digest
-        return (f"<active_project>\nproject_id: {self.project.project_id}\nproject_path: {self.project.root}\n"
-                f"<agents_md>\n{content}\n</agents_md>\n</active_project>\n\n")
+        return "\n\n".join(parts) + "\n\n" if parts else ""
 
     # ------------------------------------------------------------------ herramientas de Dolores
+
+    def _global_memory_tools(self):
+        @tool("remember", (
+            "Guarda en la memoria GLOBAL algo que vale para todos los proyectos: una preferencia del usuario, "
+            "una lección técnica transferible o cómo escribir mejores contratos para MiniMax. Una línea, sin rutas "
+            "ni nombres de proyecto (eso va en agents.md con write_memory)."
+        ), REMEMBER_SCHEMA)
+        async def remember(args: dict) -> dict:
+            others = [p for p in ProjectRegistry().all() if p != "dolores"]  # "Dolores" es ella, no un proyecto ajeno
+            try:
+                outcome = global_memory.remember(args["section"], args["text"], others)
+                await _version_memory()
+                return _result(outcome)
+            except (global_memory.GlobalMemoryError, KeyError) as e:
+                return _result(f"rechazado: {e}", True)
+
+        @tool("forget", "Borra de la memoria global los recuerdos que contienen el fragmento dado.",
+              {"type": "object", "properties": {"fragment": {"type": "string"}}, "required": ["fragment"]})
+        async def forget(args: dict) -> dict:
+            removed = global_memory.forget(args.get("fragment", ""))
+            if removed:
+                await _version_memory()
+            return _result(f"borrados: {removed}")
+
+        @tool("switch_project", (
+            "Cambia el proyecto activo cuando el usuario lo pide con palabras que el sistema no reconoció. "
+            "Pasá el nombre tal como lo dijo; el sistema lo busca en el registro. Después no digas nada: "
+            "el sistema anuncia el cambio."
+        ), {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]})
+        async def switch_project(args: dict) -> dict:
+            try:
+                target = ProjectRegistry().resolve(str(args.get("name", "")))  # nunca rutas inventadas: solo el registro
+            except ProjectError as e:
+                return _result(f"{e}. Registrados: {', '.join(ProjectRegistry().all())}", True)
+            self.thread.switch_request = target
+            return _result(f"ok: al terminar este turno el proyecto activo pasa a ser {target.project_id}")
+
+        return [remember, forget, switch_project]
 
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)
@@ -281,6 +337,15 @@ class Brain:
                       f"Archivos: {', '.join(report.files_changed) or '—'}")
         await self.ui.on_report(report)
         return report
+
+
+async def _version_memory() -> None:
+    """Cada recuerdo queda en git (si la memoria vive en el repo de Dolores; en tests no)."""
+    if global_memory.PATH.resolve().is_relative_to(selfmod.DOLORES_ROOT / selfmod.MEMORY_REL):
+        try:
+            await asyncio.to_thread(selfmod.commit_memory)
+        except selfmod.SelfModError as e:  # sin git no se pierde nada: el archivo ya está escrito
+            print(f"[memoria] no pude versionar: {e}", flush=True)
 
 
 def _classify(e: Exception) -> BrainError:

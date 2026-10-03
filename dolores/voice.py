@@ -1,4 +1,4 @@
-"""Voz: escucha continua (VAD), STT local (faster-whisper) y TTS en streaming (edge-tts).
+"""Voz: escucha continua (VAD), STT (MiniMax, respaldo Whisper local) y TTS por oración (MiniMax, respaldo Edge).
 
 Modo conversación: el micrófono queda abierto; cada frase se detecta por silencio y se procesa
 sola. Mientras Dolores habla, la entrada se descarta (half-duplex) para que no se escuche a sí misma.
@@ -11,16 +11,22 @@ import os
 import re
 import time
 import uuid
+import wave
 from collections import deque
 from typing import Awaitable, Callable
 
 import av
 import edge_tts
 import numpy as np
+import requests
 from faster_whisper import WhisperModel
 
-TTS_VOICE = os.getenv("DOLORES_VOICE", "es-AR-ElenaNeural")
-STT_MODEL = os.getenv("DOLORES_STT_MODEL", "small")  # CPU: small; con GPU NVIDIA: large-v3-turbo
+TTS_ENGINE = os.getenv("DOLORES_TTS", "minimax")  # minimax | edge
+MINIMAX_VOICE = os.getenv("DOLORES_MINIMAX_VOICE", "Spanish_SereneWoman")  # elegida por el usuario
+MINIMAX_TTS_MODEL = os.getenv("DOLORES_MINIMAX_TTS_MODEL", "speech-2.8-turbo")
+TTS_VOICE = os.getenv("DOLORES_VOICE", "es-AR-ElenaNeural")  # respaldo (Edge) si MiniMax falla
+STT_ENGINE = os.getenv("DOLORES_STT", "minimax")  # minimax | whisper
+STT_MODEL = os.getenv("DOLORES_STT_MODEL", "small")  # Whisper (respaldo local). Con GPU NVIDIA: large-v3-turbo
 SAMPLE_RATE = int(os.getenv("DOLORES_SAMPLE_RATE", "24000"))  # = [features.audio].sample_rate
 END_SILENCE_MS = int(os.getenv("DOLORES_END_SILENCE_MS", "800"))  # silencio que cierra una frase
 ECHO_GUARD_S = 0.5  # margen tras terminar de hablar antes de volver a escuchar
@@ -98,20 +104,55 @@ class UtteranceDetector:
         return done
 
 
-async def transcribe_pcm(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> str:
-    def _run() -> str:
-        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-        if sample_rate != 16000:  # whisper espera 16 kHz
-            n = int(len(audio) * 16000 / sample_rate)
-            audio = np.interp(np.linspace(0, len(audio), n, endpoint=False), np.arange(len(audio)), audio).astype(np.float32)
-        segments, _ = _model().transcribe(
-            audio, language="es", beam_size=1, without_timestamps=True, condition_on_previous_text=False,
-            vad_filter=False,  # UtteranceDetector ya recortó la frase
-            initial_prompt="Dolores, proyecto, MiniMax, agents.md, build, deploy, commit.",
-        )
-        return " ".join(s.text.strip() for s in segments).strip()
+def _to_16k(pcm: bytes, sample_rate: int) -> np.ndarray:
+    audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+    if sample_rate != 16000:  # ambos motores rinden igual a 16 kHz y el envío pesa menos
+        n = int(len(audio) * 16000 / sample_rate)
+        audio = np.interp(np.linspace(0, len(audio), n, endpoint=False), np.arange(len(audio)), audio).astype(np.float32)
+    return audio
 
-    text = await asyncio.to_thread(_run)
+
+def _minimax_stt(audio16k: np.ndarray) -> str:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:  # la API no acepta PCM crudo: necesita contenedor
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes((np.clip(audio16k, -1, 1) * 32767).astype(np.int16).tobytes())
+    r = requests.post(
+        "https://api.minimax.io/v1/speech_to_text",
+        headers={"Authorization": f"Bearer {os.environ['MINIMAX_API_KEY']}", "language": "es"},
+        files={"file": ("frase.wav", buf.getvalue(), "audio/wav")},
+        data={"model": "asr-1.0", "response_format": "json", "stream": "false"},
+        timeout=20,
+    )
+    r.raise_for_status()
+    data = r.json()
+    if "text" not in data:
+        raise RuntimeError(data.get("base_resp") or data)
+    return data["text"].strip()
+
+
+def _whisper_stt(audio16k: np.ndarray) -> str:
+    segments, _ = _model().transcribe(
+        audio16k, language="es", beam_size=1, without_timestamps=True, condition_on_previous_text=False,
+        vad_filter=False,  # UtteranceDetector ya recortó la frase
+        initial_prompt="Dolores, proyecto, MiniMax, agents.md, build, deploy, commit.",
+    )
+    return " ".join(s.text.strip() for s in segments).strip()
+
+
+async def transcribe_pcm(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> str:
+    """MiniMax (entiende mejor el voseo); si falla la red o la cuota, Whisper local."""
+    audio = _to_16k(pcm, sample_rate)
+    text = None
+    if STT_ENGINE == "minimax" and os.getenv("MINIMAX_API_KEY"):
+        try:
+            text = await asyncio.to_thread(_minimax_stt, audio)
+        except Exception as e:  # noqa: BLE001 — cualquier falla del proveedor activa el respaldo
+            print(f"[voz] MiniMax STT falló ({e}); uso Whisper.", flush=True)
+    if text is None:
+        text = await asyncio.to_thread(_whisper_stt, audio)
     return "" if _HALLUCINATIONS.search(text) else text
 
 
@@ -129,6 +170,35 @@ def speakable(text: str) -> str:
 
 
 async def synthesize_pcm(text: str, sample_rate: int = SAMPLE_RATE) -> bytes:
+    """Voz de Dolores: MiniMax (M Plan). Si falla (red, cuota), cae a Edge para no quedar muda."""
+    if TTS_ENGINE == "minimax" and os.getenv("MINIMAX_API_KEY"):
+        try:
+            return await asyncio.to_thread(_minimax_tts, text, sample_rate)
+        except Exception as e:  # noqa: BLE001 — cualquier falla del proveedor activa el respaldo
+            print(f"[voz] MiniMax TTS falló ({e}); uso Edge.", flush=True)
+    return await _edge_tts(text, sample_rate)
+
+
+def _minimax_tts(text: str, sample_rate: int) -> bytes:
+    r = requests.post(
+        "https://api.minimax.io/v1/t2a_v2",
+        headers={"Authorization": f"Bearer {os.environ['MINIMAX_API_KEY']}"},
+        json={
+            "model": MINIMAX_TTS_MODEL, "text": text, "stream": False,
+            "language_boost": "Spanish", "output_format": "hex",
+            "voice_setting": {"voice_id": MINIMAX_VOICE, "speed": 1.05, "vol": 1, "pitch": 0},
+            "audio_setting": {"sample_rate": sample_rate, "format": "pcm", "channel": 1},  # PCM crudo: va directo al orbe
+        },
+        timeout=20,
+    )
+    r.raise_for_status()
+    data = r.json()
+    if data.get("base_resp", {}).get("status_code") != 0 or not (data.get("data") or {}).get("audio"):
+        raise RuntimeError(data.get("base_resp"))
+    return bytes.fromhex(data["data"]["audio"])
+
+
+async def _edge_tts(text: str, sample_rate: int) -> bytes:
     mp3 = bytearray()
     async for chunk in edge_tts.Communicate(text, TTS_VOICE, rate="+8%").stream():
         if chunk["type"] == "audio":

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from .project_manager import Project
@@ -19,6 +20,7 @@ DOLORES_ROOT = Path(__file__).resolve().parent.parent
 _PY = f'"{sys.executable}"'  # el Python de Dolores: "python" en el PATH puede ser otro intérprete
 SELF_VALIDATE = [f"{_PY} -m compileall -q app.py dolores selftest.py", f"{_PY} selftest.py"]
 RESTART_CODE = 75  # run_dolores.py relanza el servidor cuando sale con este código
+MEMORY_REL = "memoria"  # lo que Dolores aprendió: versionado aparte y preservado en reversiones
 COMMIT_PREFIX = "dolores:"
 GITIGNORE = """.venv/
 __pycache__/
@@ -44,11 +46,34 @@ def _git(*args: str) -> str:
     return r.stdout.strip()
 
 
-def _commit(message: str) -> str:
-    _git("add", "-A")
-    if _git("status", "--porcelain"):
+def _commit(message: str, paths: tuple[str, ...] = (".", f":(exclude){MEMORY_REL}")) -> str:
+    """Commitea solo `paths`. Por defecto todo MENOS la memoria: el código y lo aprendido van por separado."""
+    _git("add", "-A", "--", *paths)
+    if _git("diff", "--cached", "--name-only"):
         _git("-c", "user.name=Dolores", "-c", "user.email=dolores@localhost", "commit", "-q", "-m", message)
     return _git("rev-parse", "HEAD")
+
+
+def commit_memory() -> None:
+    """Versiona lo que Dolores aprendió (commit propio, nunca mezclado con código)."""
+    if (DOLORES_ROOT / MEMORY_REL).exists():
+        ensure_repo()
+        _commit(f"{COMMIT_PREFIX} memoria actualizada", paths=(MEMORY_REL,))
+
+
+@contextmanager
+def _memory_preserved():
+    """Ninguna operación sobre el código puede hacerle olvidar algo a Dolores."""
+    folder = DOLORES_ROOT / MEMORY_REL
+    saved = {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()} if folder.exists() else {}
+    try:
+        yield
+    finally:
+        for rel, content in saved.items():
+            target = folder / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        commit_memory()
 
 
 def ensure_repo() -> None:
@@ -63,6 +88,7 @@ def ensure_repo() -> None:
 def snapshot(contract_id: str) -> str:
     """Guarda el estado actual (incluidos cambios manuales sin guardar) y devuelve su commit."""
     ensure_repo()
+    commit_memory()
     return _commit(f"{COMMIT_PREFIX} snapshot antes de {contract_id}")
 
 
@@ -72,18 +98,21 @@ def accept(contract_id: str, objective: str) -> str:
 
 def rollback(sha: str) -> None:
     """Vuelve exactamente al snapshot: descarta lo que hizo MiniMax, incluidos archivos nuevos."""
-    _git("reset", "-q", "--hard", sha)
-    _git("clean", "-q", "-fd")  # respeta .gitignore: no toca .venv ni modelos
+    with _memory_preserved():
+        _git("reset", "-q", "--hard", sha)
+        _git("clean", "-q", "-fd")  # respeta .gitignore: no toca .venv ni modelos
 
 
 def undo_last() -> str:
     """Deshace la última automejora aceptada creando un commit inverso (historial intacto)."""
     ensure_repo()
-    log = _git("log", "--format=%H%x09%s", "-n", "30").splitlines()
+    log = _git("log", "--format=%H%x09%s", "-n", "50").splitlines()
     for line in log:
         sha, subject = line.split("\t", 1)
-        if subject.startswith(COMMIT_PREFIX) and "snapshot antes de" not in subject and "revertido" not in subject:
-            _git("revert", "--no-edit", "--no-commit", sha)
-            _commit(f"{COMMIT_PREFIX} revertido {subject[len(COMMIT_PREFIX):].strip()}"[:200])
-            return subject[len(COMMIT_PREFIX):].strip()
+        what = subject[len(COMMIT_PREFIX):].strip()
+        if subject.startswith(COMMIT_PREFIX) and not what.startswith(("snapshot antes de", "revertido", "memoria")):
+            with _memory_preserved():
+                _git("revert", "--no-edit", "--no-commit", sha)
+                _commit(f"{COMMIT_PREFIX} revertido {what}"[:200])
+            return what
     raise SelfModError("No hay automejoras para deshacer.")
