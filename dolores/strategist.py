@@ -159,6 +159,7 @@ class Brain:
         self.ui: UIHooks | None = None
         self.agents_digest: str | None = None
         self.memory_digest: str | None = None
+        self.historial_sent = False  # el historial entra una sola vez, al abrir la sesión
         self.jobs: asyncio.Queue = asyncio.Queue()
         self.worker = asyncio.create_task(self._run())
 
@@ -302,6 +303,15 @@ class Brain:
     def _project_context(self) -> str:
         """agents.md y la memoria global entran a la conversación solo cuando cambiaron."""
         parts = []
+        if not self.historial_sent:
+            # Contexto de conversaciones cerradas anteriores de este proyecto: entra una sola vez.
+            previo = historial.read(self.project.project_id)
+            if previo != "Sin historial.":
+                parts.append("<historial_previo>\n"
+                             "Contexto de conversaciones cerradas anteriores de este proyecto:\n"
+                             f"{previo}\n"
+                             "</historial_previo>")
+            self.historial_sent = True
         memory = global_memory.render()
         memory_digest = hashlib.sha256(memory.encode()).hexdigest()
         if memory and memory_digest != self.memory_digest:  # puede cambiar desde otro proyecto
