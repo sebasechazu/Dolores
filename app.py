@@ -447,6 +447,7 @@ async def _on_turn(text: str, pcm: bytes) -> None:
             score = 1.0
         if score < voice_id.THRESHOLD:
             print(f"[voz] hablante no reconocido (score={score:.3f})", flush=True)
+            await say("Hola.", speak=True)
             return
         print(f"[voz] hablante ok (score={score:.3f})", flush=True)
     await ui_state("thinking", text, who="user")
