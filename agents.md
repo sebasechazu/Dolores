@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T23:15:20Z
+last_sync: 2026-10-03T23:20:41Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -89,6 +89,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · failed · MiniMax bloqueado: El ejecutor no tiene shell ni herramienta de borrado de archivos | REVERTIDO: el código quedó como antes.
-Archivos: —
+**C-0001** · ok · Prompt del ejecutor exige summary y reason en español rioplatense | Aplicado al reiniciar.
+Archivos: dolores/executor.py
 <!-- DOLORES:END handoff -->
