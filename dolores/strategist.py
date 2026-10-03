@@ -29,7 +29,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import global_memory, quick, selfmod
+from . import global_memory, quick, selfmod, usage
 from .executor import ExecutionReport, _tail, execute_contract, run_check
 from .project_manager import Project, ProjectError, ProjectRegistry, append_error, read_agents_md, write_section
 
@@ -242,6 +242,10 @@ class Brain:
                     pending = ""
             elif isinstance(msg, RateLimitEvent) and msg.rate_limit_info.status == "rejected":
                 raise BrainError("usage_limit", str(msg.rate_limit_info.resets_at or ""))
+            elif isinstance(msg, ResultMessage) and not msg.is_error:
+                u = getattr(msg, "usage", None)  # tokens de esta respuesta: alimenta el medidor del orbe
+                if u is not None:
+                    usage.add("claude", getattr(u, "input_tokens", 0) + getattr(u, "output_tokens", 0))
             elif isinstance(msg, ResultMessage) and msg.is_error:
                 raise _classify(RuntimeError(msg.result or ", ".join(map(str, msg.errors or [])) or msg.subtype))
         return "".join(spoken)

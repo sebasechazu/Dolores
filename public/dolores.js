@@ -65,6 +65,10 @@
         <div class="cap-dolores"></div>
       </div>
       <div class="hint">Espacio también inicia o detiene</div>
+      <div class="meters" aria-label="Uso local de la sesión">
+        <span class="meter meter-claude">Claude 0k</span>
+        <span class="meter meter-minimax">MiniMax 0k</span>
+      </div>
       <button class="dolores-link history-btn">Ver historial</button>`;
     document.body.appendChild(stage);
 
@@ -92,6 +96,20 @@
     if (returning && s === "idle") s = "back";
     state = s;
     render();
+  }
+
+  // Medidores de uso local: solo lectura, nunca tocan el flujo de voz.
+  function k(n) {
+    const v = Math.max(0, Math.round(Number(n) || 0));
+    return v >= 1000 ? `${Math.round(v / 1000)}k` : `${v}`;
+  }
+
+  function renderUsage(u) {
+    if (!u || typeof u !== "object") return;
+    const c = document.querySelector("#dolores-stage .meter-claude");
+    const m = document.querySelector("#dolores-stage .meter-minimax");
+    if (c) c.textContent = `Claude ${k(u.claude)}`;
+    if (m) m.textContent = `MiniMax ${k(u.minimax)}`;
   }
 
   function caption(who, text) {
@@ -144,6 +162,7 @@
     }
 
     if (msg.caption) caption(msg.who, msg.caption);
+    if (msg.usage !== undefined) renderUsage(msg.usage);
     if (msg.project !== undefined) {
       const p = document.querySelector("#dolores-stage .project");
       if (p) p.textContent = msg.project || "";

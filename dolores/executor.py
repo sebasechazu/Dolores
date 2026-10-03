@@ -14,7 +14,7 @@ import os
 import re
 from dataclasses import asdict, dataclass, field
 
-from . import selfmod
+from . import selfmod, usage
 from .project_manager import DOLORES_HOME, Project, read_agents_md
 
 MINIMAX_BASE_URL = os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/anthropic")
@@ -142,6 +142,9 @@ def parse_executor_output(stdout: str) -> tuple[str, dict]:
     text = stdout.strip()
     try:
         envelope = json.loads(text)
+        u = envelope.get("usage") or {}  # el consumo de MiniMax en esta corrida; puede faltar
+        if isinstance(u, dict):
+            usage.add("minimax", u.get("input_tokens", 0) + u.get("output_tokens", 0))
         text = str(envelope.get("result", ""))
         if envelope.get("is_error"):
             return text, {"blocked": True, "reason": text[:200] or "error del ejecutor"}

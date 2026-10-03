@@ -18,7 +18,7 @@ from pathlib import Path
 
 import chainlit as cl
 
-from dolores import intents, quick, selfmod, voice
+from dolores import intents, quick, selfmod, usage, voice
 from dolores.executor import ExecutionReport
 from dolores.project_manager import Project, ProjectError, ProjectRegistry, load_last_project, save_last_project
 from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for
@@ -61,7 +61,8 @@ async def ui_state(state: str, caption: str | None = None, who: str = "dolores",
     """Estado para el orbe del navegador (public/dolores.js): idle | listening | thinking | speaking | error."""
     project = _active()
     await cl.send_window_message({"dolores": state, "caption": caption, "who": who, "ms": ms,
-                                  "project": project.project_id if project else "sin proyecto"})
+                                  "project": project.project_id if project else "sin proyecto",
+                                  "usage": usage.snapshot()})
 
 
 async def _send_pcm(pcm: bytes, track: str) -> None:
