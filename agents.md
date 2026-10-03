@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T23:11:23Z
+last_sync: 2026-10-03T23:15:20Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -84,10 +84,11 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 | Fecha | Contrato | Comando | Exit | Firma del error | Estado |
 |-------|----------|---------|------|-----------------|--------|
 | 2026-10-03 16:41 | C-0003 | `.venv\Scripts\python.exe selftest.py` | 1 | ok   permisos de agents.md: Dolores no escribe errors ni handoff | abierto |
+| 2026-10-03 20:15 | C-0001 | `minimax` | -1 | MiniMax bloqueado: El ejecutor no tiene shell ni herramienta de borrado de archivos / REVERTIDO: el código quedó como an | abierto |
 <!-- DOLORES:END errors -->
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Historial previo al Brain inyectado una vez por sesión | Aplicado al reiniciar.
-Archivos: dolores/strategist.py
+**C-0001** · failed · MiniMax bloqueado: El ejecutor no tiene shell ni herramienta de borrado de archivos | REVERTIDO: el código quedó como antes.
+Archivos: —
 <!-- DOLORES:END handoff -->
