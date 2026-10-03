@@ -77,8 +77,8 @@
     meters.className = "meters";
     meters.setAttribute("aria-label", "Uso local de la sesión");
     meters.innerHTML = `
-      <span class="meter meter-claude">Dolores 0k</span>
-      <span class="meter meter-minimax">Ejecutor 0k</span>`;
+      <span class="meter meter-claude">Claude 0k</span>
+      <span class="meter meter-minimax">MiniMax 0k</span>`;
     document.body.appendChild(meters);
 
     const back = document.createElement("button");
@@ -128,8 +128,8 @@
     if (!u || typeof u !== "object") return;
     const c = document.querySelector("#dolores-meters .meter-claude");
     const m = document.querySelector("#dolores-meters .meter-minimax");
-    if (c) c.textContent = `Dolores ${k(u.claude)}`;
-    if (m) m.textContent = `Ejecutor ${k(u.minimax)}`;
+    if (c) c.textContent = `Claude ${k(u.claude)}`;
+    if (m) m.textContent = `MiniMax ${k(u.minimax)}`;
   }
 
   function caption(who, text) {
