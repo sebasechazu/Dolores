@@ -141,3 +141,6 @@
   background: hsl(var(--card)); }
 #dolores-stage.hidden ~ #dolores-back { display: block; }
 #dolores-stage .hint { font-size: 12px; color: hsl(var(--muted-foreground) / .8); }
+
+/* Sin etiqueta de estado ni pista de espacio debajo del orbe */
+#dolores-stage .status, #dolores-stage .hint { display: none !important; }
