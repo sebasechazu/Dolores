@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T19:42:51Z
+last_sync: 2026-10-03T19:45:27Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -88,6 +88,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0004** · ok · search en global_memory, herramienta buscar_memoria y checks en selftest | Aplicado al reiniciar.
-Archivos: dolores/global_memory.py, dolores/strategist.py, selftest.py
+**C-0005** · ok · historial.py con append/read, herramienta guardar_resumen, Brain.resumir en on_chat_end y su check | Aplicado al reiniciar.
+Archivos: app.py, dolores/strategist.py, selftest.py, dolores/historial.py
 <!-- DOLORES:END handoff -->
