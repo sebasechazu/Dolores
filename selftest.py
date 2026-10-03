@@ -436,6 +436,23 @@ def _charla_ruta():
     assert isinstance(charla.available(), bool)  # sin red: solo mira la clave
 
 
+@check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
+def _umbral_voz():
+    from dolores import voice_id
+    previo = os.environ.get("DOLORES_VOICE_THRESHOLD")
+    try:
+        for valor, esperado in (("0.65", 0.65), ("0", 0.0), ("1", 1.0), ("abc", 0.72), ("1.7", 0.72), ("-0.2", 0.72), ("", 0.72)):
+            os.environ["DOLORES_VOICE_THRESHOLD"] = valor
+            assert voice_id._umbral() == esperado, (valor, voice_id._umbral())
+        os.environ.pop("DOLORES_VOICE_THRESHOLD")
+        assert voice_id._umbral() == 0.72
+    finally:
+        if previo is None:
+            os.environ.pop("DOLORES_VOICE_THRESHOLD", None)
+        else:
+            os.environ["DOLORES_VOICE_THRESHOLD"] = previo
+
+
 @check("charla: los espacios sobreviven a la limpieza por pedazo")
 def _charla_espacios():
     """El modelo local transmite "Hola" / " Cl" / "au": limpiar cada pedazo pegaba las palabras."""

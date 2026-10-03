@@ -6,13 +6,23 @@ responder. Mientras no exista perfil, Dolores deja pasar todo (modo arranque).
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
 
 from . import voice
 
-THRESHOLD = 0.72  # similitud coseno mínima para dar por reconocida la voz
+def _umbral() -> float:
+    """DOLORES_VOICE_THRESHOLD (0 a 1), si es válida; si no, el valor por defecto. Nunca rompe el arranque."""
+    try:
+        valor = float(os.getenv("DOLORES_VOICE_THRESHOLD", "0.72"))
+    except ValueError:
+        return 0.72
+    return valor if 0.0 <= valor <= 1.0 else 0.72
+
+
+THRESHOLD = _umbral()  # similitud coseno mínima para dar por reconocida la voz (se lee al arrancar)
 PROFILE_PATH = Path.home() / ".dolores" / "voice_profile.npy"
 
 _encoder = None  # una sola instancia global: cargar el modelo es caro
