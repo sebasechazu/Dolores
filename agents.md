@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T19:35:31Z
+last_sync: 2026-10-03T19:39:08Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -87,6 +87,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Regla anti-inglés agregada al prompt de voz de Dolores | Aplicado al reiniciar.
-Archivos: prompts/dolores_system.md
+**C-0002** · ok · Sección dueño en memoria global, MAX_CHARS 200, regla de guardado automático y check de selftest | Aplicado al reiniciar.
+Archivos: dolores/global_memory.py, prompts/dolores_system.md, selftest.py
 <!-- DOLORES:END handoff -->
