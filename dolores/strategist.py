@@ -67,6 +67,14 @@ REMEMBER_SCHEMA = {
     },
     "required": ["section", "text"],
 }
+SEARCH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "fragment": {"type": "string", "description": "Palabra o frase a buscar; vacío trae toda la memoria."},
+        "limit": {"type": "integer", "description": "Máximo de recuerdos a devolver."},
+    },
+    "required": ["fragment"],
+}
 MEMORY_SCHEMA = {
     "type": "object",
     "properties": {
@@ -202,7 +210,8 @@ class Brain:
             mcp_servers={"dolores": server},
             tools=READ_ONLY_TOOLS,
             allowed_tools=[*READ_ONLY_TOOLS, "mcp__dolores__issue_contract", "mcp__dolores__write_memory",
-                           "mcp__dolores__remember", "mcp__dolores__forget", "mcp__dolores__switch_project",
+                           "mcp__dolores__remember", "mcp__dolores__buscar_memoria",
+                           "mcp__dolores__forget", "mcp__dolores__switch_project",
                            "mcp__dolores__run_check", "mcp__dolores__git_commit", "mcp__dolores__restart_self"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MINIMAX_MODEL if low else MODEL,
@@ -288,7 +297,16 @@ class Brain:
             except (global_memory.GlobalMemoryError, KeyError) as e:
                 return _result(f"rechazado: {e}", True)
 
-        @tool("forget", "Borra de la memoria global los recuerdos que contienen el fragmento dado.",
+        @tool("buscar_memoria", (
+            "Busca en la memoria GLOBAL lo que ya sabés del usuario y tus lecciones técnicas transferibles, "
+            "por palabras o frases. Ignora mayúsculas, tildes y puntuación. Fragmento vacío = toda la memoria."
+        ), SEARCH_SCHEMA)
+        async def buscar_memoria(args: dict) -> dict:
+            limit = args.get("limit")
+            return _result(global_memory.search(str(args.get("fragment", "")),
+                                                limit if isinstance(limit, int) and limit > 0 else 8))
+
+        @tool("forget","Borra de la memoria global los recuerdos que contienen el fragmento dado.",
               {"type": "object", "properties": {"fragment": {"type": "string"}}, "required": ["fragment"]})
         async def forget(args: dict) -> dict:
             removed = global_memory.forget(args.get("fragment", ""))
@@ -335,7 +353,7 @@ class Brain:
             self.thread.restart_request = True
             return _result("ok: me reinicio al terminar de hablar (unos 15 segundos)")
 
-        return [remember, forget, switch_project, run_check_tool, git_commit, restart_self]
+        return [remember, buscar_memoria, forget, switch_project, run_check_tool, git_commit, restart_self]
 
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)

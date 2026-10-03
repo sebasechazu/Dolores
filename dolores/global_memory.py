@@ -104,6 +104,20 @@ def forget(fragment: str) -> int:
     return removed
 
 
+def search(fragment: str, limit: int = 8) -> str:
+    """Recuerdos que contienen el fragmento, con el título de su sección delante.
+
+    La comparación va sobre _norm: no distingue mayúsculas, tildes ni puntuación. Un fragmento
+    vacío devuelve toda la memoria (render), que es lo que ya entra en el contexto.
+    """
+    needle = _norm(fragment)
+    if not needle:
+        return render()
+    data = _load()
+    hits = [f"{SECTIONS[key]}: {item}" for key, items in data.items() for item in items if needle in _norm(item)]
+    return "\n".join(hits[:limit]) if hits else "No encontré nada."
+
+
 def render() -> str:
     """Bloque para el contexto de Dolores (vacío si no hay recuerdos)."""
     data = _load()

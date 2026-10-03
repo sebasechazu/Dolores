@@ -307,6 +307,14 @@ def _global_memory():
     rendered = gm.render()
     assert "Lección número 0" not in rendered and f"Lección número {gm.MAX_PER_SECTION + 4}" in rendered
     assert gm.forget("una sola frase") == 1 and "una sola frase" not in gm.render()
+    # búsqueda: ignora mayúsculas, tildes y puntuación; si no hay nada, lo dice
+    assert gm.remember("dueño", "El dueño toma el café sin azúcar", []) == "guardado"
+    found = gm.search("Dueño")  # con acento: el normalizador lo ignora
+    assert "toma el café sin azúcar" in found, found
+    assert gm.SECTIONS["dueño"] in found, found  # cada línea con el título de su sección
+    assert found == gm.search("dueño")
+    assert gm.search("XYZZY") == "No encontré nada."
+    assert gm.search("") == gm.render()
 
 
 @check("automejora: aprobación obligatoria si toca archivos de seguridad")
