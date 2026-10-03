@@ -88,6 +88,8 @@ def _ui(reply: cl.Message, speaker: voice.Speaker | None) -> UIHooks:
         async with cl.Step(name=f"Contrato {contract['contract_id']} {risk}", type="tool") as step:
             step.input = contract
             step.output = contract["objective"]
+        if contract["risk"] != "high":
+            await ui_state("executing", "MiniMax trabajando")
 
     async def on_report(report: ExecutionReport) -> None:
         fail = report.first_failure
@@ -98,6 +100,7 @@ def _ui(reply: cl.Message, speaker: voice.Speaker | None) -> UIHooks:
             )
             if fail:
                 step.is_error = True
+        await ui_state("thinking")
 
     return UIHooks(on_text, on_contract, on_report)
 

@@ -6,6 +6,7 @@
     connecting: "Conectando…",
     listening: "Te escucho",
     thinking: "Pensando…",
+    executing: "MiniMax trabajando",
     speaking: "Hablando",
     error: "Problema",
     restarting: "Reiniciando…",
@@ -165,7 +166,7 @@
       if (next === "idle") active = false;
       if (Date.now() < speakingUntil) { afterSpeech = next; return; }  // no cortar el audio en curso
     }
-    if (next === "thinking") {
+    if (next === "thinking" || next === "executing") {
       const el = document.querySelector("#dolores-stage .cap-dolores");
       if (el) el.dataset.turn = "closed";
     }
