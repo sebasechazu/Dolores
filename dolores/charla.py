@@ -13,8 +13,10 @@ instalada, importar este módulo no falla.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
+import threading
 import unicodedata
 from pathlib import Path
 
@@ -38,6 +40,15 @@ PALABRAS_TRABAJO = (
 MAX_PALABRAS_FRASE = 5  # el pedido explícito se busca en las primeras palabras del turno
 FRASES_ON = ("charla", "charlame", "charlá", "hablamos", "modo charla", "sin programar", "contame algo")
 FRASES_OFF = ("trabaja", "trabajá", "trabajemos", "modo trabajo", "programemos", "volvamos al codigo")
+
+# Un 1.5B cuantizado sin esto se cae en "oh oh oh oh" y repite hasta llenar el presupuesto.
+MAX_TOKENS = 90  # el prompt pide dos oraciones: 160 lo dejaba de largo
+TEMPERATURA = 0.7
+TOP_P = 0.9
+PENALIZACION_REPETICION = 1.15
+REPETICIONES_SEGUIDAS = 8  # el mismo token seguido tantas veces: se corta ahí
+
+_FIN = object()  # centinela para cerrar el flujo del hilo
 
 _modelo = None  # caché a nivel de módulo: el modelo se carga una sola vez por proceso
 
@@ -107,19 +118,56 @@ def cargar():
     return _modelo
 
 
+def warmup() -> None:
+    """Precargar el GGUF en un hilo de fondo: si no, el primer turno tarda 4 s solo en cargarlo."""
+    if not available():
+        return
+    cargar()
+
+
 async def responder(texto: str, historial: list[tuple[str, str]]):
     """Genera la respuesta en streaming. Si no hay modelo local, no genera nada."""
     if not available():
         return
-    modelo = cargar()
+    # Cargar el GGUF y generar son trabajo de CPU. En el hilo de eventos traban el micrófono:
+    # por eso la primera respuesta tardaba 4 s y se acumulaba el audio del usuario. Va en un hilo.
+    modelo = await asyncio.to_thread(cargar)
     if modelo is None:
         return
     mensajes = [{"role": "system", "content": ESTILO_SISTEMA}]
     for rol, dicho in list(historial or [])[-6:]:  # los últimos seis turnos, nada más
         mensajes.append({"role": "assistant" if rol == "dolores" else "user", "content": dicho})
     mensajes.append({"role": "user", "content": texto})
-    flujo = modelo.create_chat_completion(messages=mensajes, stream=True, max_tokens=160)
-    for trozo in flujo:
-        delta = trozo["choices"][0].get("delta", {})
-        if delta.get("content"):
-            yield delta["content"]
+
+    loop = asyncio.get_running_loop()
+    cola: asyncio.Queue = asyncio.Queue()
+    corte = threading.Event()
+
+    def _generar() -> None:
+        ultimo, repetido = "", 0
+        try:
+            flujo = modelo.create_chat_completion(
+                messages=mensajes, stream=True, max_tokens=MAX_TOKENS,
+                temperature=TEMPERATURA, top_p=TOP_P, repeat_penalty=PENALIZACION_REPETICION,
+            )
+            for trozo in flujo:
+                if corte.is_set():
+                    break
+                contenido = trozo["choices"][0].get("delta", {}).get("content")
+                if not contenido:
+                    continue
+                repetido = repetido + 1 if contenido == ultimo else 0
+                ultimo = contenido
+                if repetido >= REPETICIONES_SEGUIDAS:  # se trabó repitiendo: no gastes más
+                    break
+                loop.call_soon_threadsafe(cola.put_nowait, contenido)
+        finally:
+            loop.call_soon_threadsafe(cola.put_nowait, _FIN)
+
+    tarea = asyncio.create_task(asyncio.to_thread(_generar))
+    try:
+        while (pedazo := await cola.get()) is not _FIN:
+            yield pedazo
+    finally:
+        corte.set()  # si el consumidor cortó antes, el hilo se entera en el próximo token
+        await tarea

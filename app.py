@@ -31,8 +31,13 @@ TURNO_CHAT_MAX = 6  # cuántos turnos de charla local recuerda la sesión (histo
 registry = ProjectRegistry()
 if "dolores" not in registry.all():  # Dolores es un proyecto más: "abrí el proyecto dolores" para mejorarla
     registry.register(selfmod.DOLORES_ROOT, "dolores")
-if not os.getenv("DOLORES_NO_WARMUP"):  # Whisper (respaldo de MiniMax) cargado antes de la primera frase
-    threading.Thread(target=voice.warmup, daemon=True).start()
+def _warmup() -> None:
+    voice.warmup()  # Whisper (respaldo de MiniMax) antes de la primera frase
+    charla.warmup()  # GGUF local: si no, el primer turno paga los 4 s de carga
+
+
+if not os.getenv("DOLORES_NO_WARMUP"):  # cargado en un hilo: no tiene que frenar el arranque
+    threading.Thread(target=_warmup, daemon=True).start()
 
 
 # ------------------------------------------------------------------ estado de sesión
