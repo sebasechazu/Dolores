@@ -144,3 +144,7 @@
 
 /* Sin etiqueta de estado ni pista de espacio debajo del orbe */
 #dolores-stage .status, #dolores-stage .hint { display: none !important; }
+
+/* ---------- separación de la etiqueta y del orbe ---------- */
+#dolores-stage .project { top: 28px; font-size: 14px; }
+#dolores-orb { --size: min(70vw, 48vh, 420px); }
