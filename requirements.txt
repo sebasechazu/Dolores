@@ -3,3 +3,4 @@ claude-agent-sdk  # Dolores piensa con tu Claude Code (suscripción Pro)
 faster-whisper
 edge-tts
 requests  # requerido por traceloop (dep. transitiva de chainlit) y no declarado
+pywebview  # ventana nativa de Dolores (dolores_app.py), en vez del navegador
