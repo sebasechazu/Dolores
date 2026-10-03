@@ -1,0 +1,141 @@
+// Dolores — orbe de voz. Maneja el micrófono de Chainlit con su atajo nativo ("P")
+// y refleja el estado que el servidor envía por cl.send_window_message.
+(() => {
+  const LABELS = {
+    idle: "Tocá para hablar",
+    connecting: "Conectando…",
+    listening: "Te escucho",
+    thinking: "Pensando…",
+    speaking: "Hablando",
+    error: "Problema",
+  };
+  const MAZE = `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+    <path d="M32 6 A26 26 0 1 1 9.5 19"/><path d="M14 32 A18 18 0 1 0 32 14"/>
+    <path d="M42 32 A10 10 0 1 1 32 22"/><path d="M32 6 V14 M9.5 19 L16.5 23 M32 22 V26"/>
+    <circle cx="32" cy="32" r="2.5" fill="currentColor" stroke="none"/></svg>`;
+
+  let state = "idle";
+  let active = false;          // conversación de voz abierta
+  let speakingUntil = 0;
+  let afterSpeech = null;      // estado a mostrar cuando termine el audio
+  let speechTimer = null;
+  let connectTimer = null;
+
+  function build() {
+    if (document.getElementById("dolores-stage")) return;
+    const stage = document.createElement("div");
+    stage.id = "dolores-stage";
+    stage.dataset.state = state;
+    stage.innerHTML = `
+      <div class="title">Dolores</div>
+      <div class="project"></div>
+      <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" style="color:hsl(var(--primary-foreground))">${MAZE}</button>
+      <div class="status" aria-live="polite"></div>
+      <div class="captions" aria-live="polite">
+        <div class="cap-user"></div>
+        <div class="cap-dolores"></div>
+      </div>
+      <div class="hint">Espacio también inicia o detiene</div>
+      <button class="dolores-link history-btn">Ver historial</button>`;
+    document.body.appendChild(stage);
+
+    const back = document.createElement("button");
+    back.id = "dolores-back";
+    back.className = "dolores-link";
+    back.textContent = "Volver a la voz";
+    document.body.appendChild(back);
+
+    stage.querySelector("#dolores-orb").addEventListener("click", toggle);
+    stage.querySelector(".history-btn").addEventListener("click", () => stage.classList.add("hidden"));
+    back.addEventListener("click", () => stage.classList.remove("hidden"));
+    render();
+  }
+
+  function render() {
+    const stage = document.getElementById("dolores-stage");
+    if (!stage) return;
+    stage.dataset.state = state;
+    stage.querySelector(".status").textContent = LABELS[state] || "";
+  }
+
+  function setState(s) { state = s; render(); }
+
+  function caption(who, text) {
+    const el = document.querySelector(who === "user" ? "#dolores-stage .cap-user" : "#dolores-stage .cap-dolores");
+    if (!el) return;
+    if (who === "user") {  // frase nueva del usuario: limpiar la respuesta anterior
+      document.querySelector("#dolores-stage .cap-dolores").textContent = "";
+      el.textContent = text;
+    } else {
+      // Mientras habla, se acumulan sus oraciones de esta respuesta
+      el.textContent = state === "speaking" && el.dataset.turn === "open" ? `${el.textContent} ${text}` : text;
+      el.dataset.turn = "open";
+    }
+  }
+
+  // Chainlit escucha la tecla "p" (fuera de inputs) para abrir/cerrar el micrófono.
+  function pressChainlitMic() {
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    for (const type of ["keydown", "keyup"]) {
+      document.dispatchEvent(new KeyboardEvent(type, { key: "p", code: "KeyP", keyCode: 80, which: 80, bubbles: true }));
+    }
+  }
+
+  function toggle() {
+    active = !active;
+    pressChainlitMic();
+    if (active) {
+      setState("connecting");
+      clearTimeout(connectTimer);  // si el permiso del micrófono falla, volver a reposo
+      connectTimer = setTimeout(() => { if (state === "connecting") { active = false; setState("idle"); } }, 8000);
+    } else {
+      setState("idle");
+    }
+  }
+
+  window.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== "object" || !("dolores" in msg)) return;
+    const next = msg.dolores;
+
+    if (msg.caption) caption(msg.who, msg.caption);
+    if (msg.project !== undefined) {
+      const p = document.querySelector("#dolores-stage .project");
+      if (p) p.textContent = msg.project || "";
+    }
+
+    if (next === "speaking") {
+      speakingUntil = Math.max(Date.now(), speakingUntil) + (msg.ms || 0);
+      setState("speaking");
+      clearTimeout(speechTimer);
+      speechTimer = setTimeout(() => {
+        const el = document.querySelector("#dolores-stage .cap-dolores");
+        if (el) el.dataset.turn = "closed";
+        setState(afterSpeech || (active ? "listening" : "idle"));
+        afterSpeech = null;
+      }, speakingUntil - Date.now());
+      return;
+    }
+    if (next === "listening" || next === "idle") {
+      if (next === "listening") { active = true; clearTimeout(connectTimer); }
+      if (next === "idle") active = false;
+      if (Date.now() < speakingUntil) { afterSpeech = next; return; }  // no cortar el audio en curso
+    }
+    if (next === "thinking") {
+      const el = document.querySelector("#dolores-stage .cap-dolores");
+      if (el) el.dataset.turn = "closed";
+    }
+    setState(next);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.code === "Space" && !e.repeat && !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      toggle();
+    }
+  });
+
+  // Chainlit monta su app de forma asíncrona: asegurar el escenario aunque re-renderice
+  new MutationObserver(build).observe(document.documentElement, { childList: true, subtree: true });
+  if (document.readyState !== "loading") build(); else document.addEventListener("DOMContentLoaded", build);
+})();

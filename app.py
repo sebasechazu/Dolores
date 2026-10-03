@@ -1,0 +1,262 @@
+"""Dolores — interfaz conversacional por voz (Chainlit).
+
+Interfaz solo de voz: tocás el orbe UNA vez y queda en conversación continua.
+Dolores responde siempre hablando, en frases cortas. El historial escrito es secundario.
+
+Arranque:
+    chainlit run app.py                         # detecta proyecto desde cwd (busca agents.md hacia arriba)
+    DOLORES_ROOT=F:/repos/ftn-tasks chainlit run app.py
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import threading
+import time
+from pathlib import Path
+
+import chainlit as cl
+
+from dolores import intents, selfmod, voice
+from dolores.executor import ExecutionReport
+from dolores.project_manager import Project, ProjectError, ProjectRegistry
+from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for
+
+registry = ProjectRegistry()
+if "dolores" not in registry.all():  # Dolores es un proyecto más: "abrí el proyecto dolores" para mejorarla
+    registry.register(selfmod.DOLORES_ROOT, "dolores")
+threading.Thread(target=voice.warmup, daemon=True).start()  # Whisper cargado antes de la primera frase
+
+
+# ------------------------------------------------------------------ estado de sesión
+
+def _state() -> dict:
+    return cl.user_session.get("state")
+
+
+def _active() -> Project | None:
+    return _state()["project"]
+
+
+def _thread(project: Project) -> ProjectThread:
+    # Un hilo por proyecto: el historial de A jamás entra al prompt de B.
+    return _state()["threads"].setdefault(project.project_id, ProjectThread())
+
+
+def _activate(project: Project) -> None:
+    st = _state()
+    previous = st["project"]
+    st["project"] = project
+    if previous and previous.project_id != project.project_id:
+        st["switched_from"] = previous.project_id
+
+
+# ------------------------------------------------------------------ voz de salida y estado del orbe
+
+async def ui_state(state: str, caption: str | None = None, who: str = "dolores", ms: int = 0) -> None:
+    """Estado para el orbe del navegador (public/dolores.js): idle | listening | thinking | speaking | error."""
+    project = _active()
+    await cl.send_window_message({"dolores": state, "caption": caption, "who": who, "ms": ms,
+                                  "project": project.project_id if project else "sin proyecto"})
+
+
+async def _send_pcm(pcm: bytes, track: str) -> None:
+    await cl.context.emitter.send_audio_chunk(cl.OutputAudioChunk(mimeType="pcm16", data=pcm, track=track))
+
+
+def _speaker() -> voice.Speaker:
+    async def on_speak(seconds: float, sentence: str) -> None:
+        await ui_state("speaking", sentence, ms=int(seconds * 1000))
+    return voice.Speaker(_send_pcm, _state()["clock"], on_speak=on_speak)
+
+
+# ------------------------------------------------------------------ UI hooks para el Estratega
+
+def _ui(reply: cl.Message, speaker: voice.Speaker | None) -> UIHooks:
+    async def on_text(delta: str) -> None:
+        if speaker:
+            speaker.feed(delta)
+        await reply.stream_token(delta)
+
+
+    async def on_contract(contract: dict) -> None:
+        risk = "⚠️ requiere aprobación" if contract["risk"] == "high" else "→ MiniMax"
+        async with cl.Step(name=f"Contrato {contract['contract_id']} {risk}", type="tool") as step:
+            step.input = contract
+            step.output = contract["objective"]
+
+    async def on_report(report: ExecutionReport) -> None:
+        fail = report.first_failure
+        async with cl.Step(name=f"{report.contract_id} · {report.status.upper()}", type="tool") as step:
+            step.output = (
+                f"**{report.executor_summary}**\n\nArchivos: {', '.join(report.files_changed) or '—'}"
+                + (f"\n\n`{fail.command}` → exit {fail.exit_code}\n```\n{fail.stderr_tail or fail.stdout_tail}\n```" if fail else "")
+            )
+            if fail:
+                step.is_error = True
+
+    return UIHooks(on_text, on_contract, on_report)
+
+
+# ------------------------------------------------------------------ router central (texto y voz)
+
+async def say(text: str, speak: bool = True) -> None:
+    """Respuestas de intents deterministas (no pasan por el LLM)."""
+    await cl.Message(content=text, author="Dolores").send()
+    if speak:
+        speaker = _speaker()
+        speaker.feed(text)
+        await speaker.finish()
+
+
+async def handle(text: str, speak: bool) -> None:
+    async with _state()["lock"]:  # voz y texto no se pisan
+        project = _active()
+        thread = _thread(project) if project else None
+        intent = intents.parse(text, pending_approval=bool(thread and thread.pending_contract))
+
+        if intent.kind == "switch":
+            try:
+                new = registry.resolve(intent.arg)
+            except ProjectError as e:
+                return await say(f"{e}. Decime el nombre registrado o la ruta absoluta.", speak)
+            _activate(new)
+            pending = _thread(new).pending_contract
+            extra = f" Hay un contrato pendiente de aprobación: {pending['contract_id']}." if pending else ""
+            return await say(f"Proyecto {new.project_id} activo.{extra}", speak)
+
+        if intent.kind == "where":
+            return await say(f"Estamos en {project.project_id}." if project else "No hay proyecto activo.", speak)
+
+        if intent.kind == "list":
+            names = ", ".join(registry.all()) or "ninguno"
+            return await say(f"Proyectos registrados: {names}.", speak)
+
+        if intent.kind == "restart":
+            await say("Me reinicio para aplicar los cambios. Vuelvo en unos segundos.", speak)
+            await asyncio.sleep(max(0.0, _state()["clock"].until - time.monotonic()) + 0.5)  # terminar de hablar
+            os._exit(selfmod.RESTART_CODE)  # run_dolores.py me relanza con el código nuevo
+
+        if intent.kind == "undo":
+            try:
+                undone = await asyncio.to_thread(selfmod.undo_last)
+            except selfmod.SelfModError as e:
+                return await say(str(e), speak)
+            return await say(f"Deshice: {undone[:80]}. Decime reiniciate para aplicarlo.", speak)
+
+        if not project:
+            return await say("No hay proyecto activo. Decime cuál abrir.", speak)
+
+        await ui_state("thinking")
+        reply = cl.Message(content="", author="Dolores")
+        speaker = _speaker() if speak else None
+        brain, ui = brain_for(project, thread), _ui(reply, speaker)
+        try:
+            if intent.kind in ("approve", "reject"):
+                await brain.approve_pending(intent.kind == "approve", ui)
+            else:
+                if switched := _state().pop("switched_from", None):
+                    text = f'<project_switched from="{switched}"/>\n{text}'
+                await brain.handle_user(text, ui)
+        except Exception as e:  # sin login, límite del plan, etc.: avisar en vez de quedar mudos
+            await reply.stream_token(f"Perdí la conexión con mi cerebro: {type(e).__name__}: {e}")
+            await ui_state("error", _explain(e))
+            if speaker:
+                speaker.feed(_explain(e))
+            raise
+        finally:
+            await reply.send()
+            if speaker:
+                await speaker.finish()
+
+
+# ------------------------------------------------------------------ ciclo de vida Chainlit
+
+@cl.on_chat_start
+async def start() -> None:
+    cl.user_session.set("state", {
+        "project": None, "threads": {}, "lock": asyncio.Lock(),
+        "detector": voice.UtteranceDetector(), "clock": voice.VoiceClock(), "greeted": False,
+    })
+    project = None
+    try:
+        if root := os.getenv("DOLORES_ROOT"):
+            project = registry.resolve(str(Path(root).resolve()))
+        else:
+            project = registry.detect_from_cwd()
+    except ProjectError:
+        pass
+    if project and selfmod.is_self(project) and not os.getenv("DOLORES_ROOT"):
+        project = None  # a su propio código solo se entra a pedido: "abrí el proyecto dolores"
+    if project:
+        _activate(project)
+    where = f"Proyecto activo: {project.project_id}." if project else "No hay proyecto activo."
+    await cl.Message(content=f"Estoy despierta. {where}", author="Dolores").send()
+    await ui_state("idle")
+
+
+@cl.on_message
+async def on_message(message: cl.Message) -> None:
+    await handle(message.content, speak=True)  # interfaz sin teclado: igual respondo hablando
+
+
+@cl.on_audio_start
+async def on_audio_start() -> bool:
+    st = _state()
+    st["detector"].reset()
+    await ui_state("listening")
+    if not st["greeted"]:
+        st["greeted"] = True
+        project = _active()
+        asyncio.create_task(say(
+            f"Te escucho. Estamos en {project.project_id}." if project else "Te escucho. ¿Qué proyecto abrimos?"
+        ))
+    return True
+
+
+@cl.on_audio_chunk
+async def on_audio_chunk(chunk: cl.InputAudioChunk) -> None:
+    st = _state()
+    if st["clock"].speaking:  # half-duplex: no transcribir mi propia voz
+        st["detector"].reset()
+        return
+    for utterance in st["detector"].feed(chunk.data):
+        asyncio.create_task(_process_utterance(utterance))
+
+
+async def _process_utterance(pcm: bytes) -> None:
+    await ui_state("thinking")
+    text = await voice.transcribe_pcm(pcm)
+    if not text:
+        return await ui_state("listening")
+    await ui_state("thinking", text, who="user")
+    await cl.Message(content=text, author="Vos", type="user_message").send()
+    await handle(text, speak=True)
+    await ui_state("listening")  # el navegador espera a que termine el audio antes de mostrarlo
+
+
+@cl.on_audio_end
+async def on_audio_end() -> None:
+    _state()["detector"].reset()
+    await ui_state("idle")
+
+
+def _explain(e: Exception) -> str:
+    """Error hablado en una frase que permita decidir."""
+    kind = e.kind if isinstance(e, BrainError) else "other"
+    if kind == "auth":
+        return "Claude Code no tiene tu sesión iniciada. Abrí una terminal, corré claude y logueate."
+    if kind == "usage_limit":
+        return "Llegamos al límite de uso de tu plan Pro. Hay que esperar a que se renueve."
+    if kind == "cli_missing":
+        return "No encuentro Claude Code instalado en esta PC."
+    return "Tuve un error interno. Está en la consola."
+
+
+@cl.on_chat_end
+async def on_chat_end() -> None:
+    """Cierra las sesiones de Claude Code de cada proyecto de esta conversación."""
+    state = cl.user_session.get("state") or {}
+    for thread in state.get("threads", {}).values():
+        if thread.brain:
+            await thread.brain.close()

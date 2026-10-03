@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+.files/
+.chainlit/translations/*
+!.chainlit/translations/es.json

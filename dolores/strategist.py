@@ -1,0 +1,302 @@
+"""Dolores, la Estratega: piensa con Claude Code usando la suscripción del usuario (Pro/Max).
+
+Cada proyecto tiene su propia sesión de Claude Code (ClaudeSDKClient) que vive en una tarea
+dedicada: el SDK exige usar el cliente en la misma tarea donde se conectó, y Chainlit atiende
+cada mensaje en una tarea distinta. Las herramientas de Dolores (contratos, memoria) corren
+en este mismo proceso como servidor MCP in-process.
+
+Facturación: sin ANTHROPIC_API_KEY, Claude Code usa el login de la suscripción. Para pasar a
+la API, definí DOLORES_USE_API_KEY=1 además de ANTHROPIC_API_KEY.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from claude_agent_sdk import (
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    RateLimitEvent,
+    ResultMessage,
+    StreamEvent,
+    create_sdk_mcp_server,
+    tool,
+)
+
+from . import selfmod
+from .executor import ExecutionReport, execute_contract
+from .project_manager import Project, ProjectError, append_error, read_agents_md, write_section
+
+MODEL = os.getenv("DOLORES_MODEL", "sonnet")  # alias de Claude Code: la última Sonnet de tu plan
+EFFORT = os.getenv("DOLORES_EFFORT", "medium")  # voz => latencia baja
+MAX_ATTEMPTS = int(os.getenv("DOLORES_MAX_ATTEMPTS", "3"))
+SYSTEM_PROMPT = (Path(__file__).resolve().parent.parent / "prompts" / "dolores_system.md").read_text(encoding="utf-8")
+# Recordatorio por turno: con historiales largos, la regla del system prompt se diluye.
+VOICE_REMINDER = "<voz>Respuesta hablada: máximo 25 palabras, una idea; si hay decisión, dos opciones y una pregunta.</voz>"
+
+if not os.getenv("DOLORES_USE_API_KEY"):
+    # Claude Code prioriza una API key sobre el login de la suscripción: sin esto, una variable
+    # olvidada en el entorno empezaría a cobrar por API en silencio.
+    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
+        os.environ.pop(var, None)
+
+CONTRACT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "objective": {"type": "string", "description": "Una oración, imperativo, resultado observable."},
+        "steps": {"type": "array", "items": {"type": "string"}},
+        "files_allowed": {"type": "array", "items": {"type": "string"}, "description": "Rutas relativas a la raíz."},
+        "constraints": {"type": "array", "items": {"type": "string"}},
+        "success_criteria": {"type": "array", "items": {"type": "string"}},
+        "validate_commands": {"type": "array", "items": {"type": "string"}},
+        "risk": {"type": "string", "enum": ["low", "high"]},
+    },
+    "required": ["objective", "steps", "files_allowed", "success_criteria", "validate_commands", "risk"],
+}
+MEMORY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "section": {"type": "string", "enum": ["profile", "directive", "memory"]},
+        "content": {"type": "string", "description": "Markdown completo de la sección."},
+    },
+    "required": ["section", "content"],
+}
+READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]  # Dolores mira el código para planificar; no lo toca
+
+
+def find_claude_exe() -> str | None:
+    """claude.exe nativo. En Windows el SDK rechaza el claude.cmd de npm (riesgo de inyección vía cmd.exe).
+
+    Orden: DOLORES_CLAUDE_EXE > instalación nativa (~/.local/bin) > el que trae la app de escritorio
+    de Claude (la carpeta cambia con cada actualización: se toma la versión más nueva).
+    """
+    if explicit := os.getenv("DOLORES_CLAUDE_EXE"):
+        return explicit
+    native = Path.home() / ".local" / "bin" / "claude.exe"
+    if native.is_file():
+        return str(native)
+    desktop = Path(os.getenv("APPDATA", "")) / "Claude" / "claude-code"
+    candidates = [p for p in desktop.glob("*/*/claude.exe") if p.is_file()]
+
+    def version(p: Path) -> tuple:
+        return tuple(int(x) if x.isdigit() else 0 for x in p.parent.parent.name.split("."))
+
+    return str(max(candidates, key=version)) if candidates else None  # None: el SDK busca por su cuenta
+
+
+class BrainError(Exception):
+    """Falla del cerebro con un tipo que la voz sabe explicar."""
+
+    def __init__(self, kind: str, detail: str = ""):
+        super().__init__(f"{kind}: {detail}")
+        self.kind, self.detail = kind, detail  # kind: auth | usage_limit | cli_missing | other
+
+
+@dataclass
+class UIHooks:
+    """Lo que la interfaz (Chainlit) implementa. El Estratega no sabe nada de UI."""
+    on_text: Callable[[str], Awaitable[None]]
+    on_contract: Callable[[dict], Awaitable[None]]
+    on_report: Callable[[ExecutionReport], Awaitable[None]]
+
+
+@dataclass
+class ProjectThread:
+    """Estado aislado de UN proyecto, incluida su sesión de Claude. Nunca se comparte."""
+    contract_seq: int = 0
+    attempts: int = 0
+    pending_contract: dict | None = None
+    brain: "Brain | None" = None
+
+
+def _result(text: str, error: bool = False) -> dict[str, Any]:
+    return {"content": [{"type": "text", "text": text}], "is_error": error}
+
+
+class Brain:
+    """Sesión persistente de Claude Code para un proyecto."""
+
+    def __init__(self, project: Project, thread: ProjectThread):
+        self.project, self.thread = project, thread
+        self.ui: UIHooks | None = None
+        self.agents_digest: str | None = None
+        self.jobs: asyncio.Queue = asyncio.Queue()
+        self.worker = asyncio.create_task(self._run())
+
+    # ------------------------------------------------------------------ API pública
+
+    async def handle_user(self, text: str, ui: UIHooks) -> str:
+        self.thread.attempts = 0
+        return await self._submit(text, ui)
+
+    async def approve_pending(self, approved: bool, ui: UIHooks) -> str:
+        contract, self.thread.pending_contract = self.thread.pending_contract, None
+        if not contract:
+            return ""
+        self.ui = ui
+        if approved:
+            report = await self._dispatch(contract)
+            note = f"<backend_event>El humano APROBÓ {contract['contract_id']}. Reporte: {report.for_strategist()}</backend_event>"
+        else:
+            note = f"<backend_event>El humano RECHAZÓ {contract['contract_id']}. No lo ejecutes.</backend_event>"
+        return await self._submit(note, ui)
+
+    async def close(self) -> None:
+        await self.jobs.put(None)
+        await asyncio.wait({self.worker}, timeout=10)
+
+    # ------------------------------------------------------------------ tarea dueña del cliente
+
+    async def _submit(self, text: str, ui: UIHooks) -> str:
+        future = asyncio.get_running_loop().create_future()
+        await self.jobs.put((text, ui, future))
+        return await future
+
+    async def _run(self) -> None:
+        try:
+            async with ClaudeSDKClient(self._options()) as client:
+                while (job := await self.jobs.get()) is not None:
+                    text, ui, future = job
+                    try:
+                        future.set_result(await self._turn(client, text, ui))
+                    except Exception as e:  # el error vuelve al que preguntó; la sesión sigue viva
+                        future.set_exception(e)
+        except Exception as e:  # no pudo arrancar Claude Code: fallar todos los pedidos pendientes
+            error = _classify(e)
+            while not self.jobs.empty():
+                job = self.jobs.get_nowait()
+                if job:
+                    job[2].set_exception(error)
+            self.thread.brain = None  # el próximo pedido reintenta conectar
+            raise error from e
+
+    def _options(self) -> ClaudeAgentOptions:
+        server = create_sdk_mcp_server("dolores", tools=[self._contract_tool(), self._memory_tool()])
+        return ClaudeAgentOptions(
+            system_prompt=SYSTEM_PROMPT,
+            cwd=str(self.project.root),
+            setting_sources=[],  # aislada de tu config personal de Claude Code (hooks, plugins, MCP)
+            strict_mcp_config=True,
+            mcp_servers={"dolores": server},
+            tools=READ_ONLY_TOOLS,
+            allowed_tools=[*READ_ONLY_TOOLS, "mcp__dolores__issue_contract", "mcp__dolores__write_memory"],
+            include_partial_messages=True,  # streaming: la voz empieza antes de que termine
+            model=MODEL,
+            effort=EFFORT,
+            cli_path=find_claude_exe(),
+        )
+
+    async def _turn(self, client: ClaudeSDKClient, text: str, ui: UIHooks) -> str:
+        self.ui = ui
+        await client.query(f"{self._project_context()}{text}\n\n{VOICE_REMINDER}")
+        spoken: list[str] = []
+        pending: list[str] = []  # texto del mensaje en curso; se decide al cerrarlo
+        async for msg in client.receive_response():
+            if isinstance(msg, StreamEvent):
+                if msg.parent_tool_use_id is not None:
+                    continue
+                ev, kind = msg.event, msg.event.get("type")
+                if kind == "message_start":
+                    pending = []
+                elif kind == "content_block_delta" and ev.get("delta", {}).get("type") == "text_delta":
+                    pending.append(ev["delta"]["text"])
+                elif kind == "message_delta" and ev.get("delta", {}).get("stop_reason"):
+                    # Texto previo a una herramienta = nota de trabajo: no se habla.
+                    # Solo se dice el mensaje que cierra el turno.
+                    if ev["delta"]["stop_reason"] != "tool_use" and pending:
+                        text = "".join(pending)
+                        spoken.append(text)
+                        await ui.on_text(text)
+                    pending = []
+            elif isinstance(msg, RateLimitEvent) and msg.rate_limit_info.status == "rejected":
+                raise BrainError("usage_limit", str(msg.rate_limit_info.resets_at or ""))
+            elif isinstance(msg, ResultMessage) and msg.is_error:
+                raise _classify(RuntimeError(msg.result or ", ".join(map(str, msg.errors or [])) or msg.subtype))
+        return "".join(spoken)
+
+    def _project_context(self) -> str:
+        """agents.md entra a la conversación solo cuando cambió: no se repite en cada turno."""
+        content = read_agents_md(self.project)
+        digest = hashlib.sha256(content.encode()).hexdigest()
+        if digest == self.agents_digest:
+            return ""
+        self.agents_digest = digest
+        return (f"<active_project>\nproject_id: {self.project.project_id}\nproject_path: {self.project.root}\n"
+                f"<agents_md>\n{content}\n</agents_md>\n</active_project>\n\n")
+
+    # ------------------------------------------------------------------ herramientas de Dolores
+
+    def _memory_tool(self):
+        @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)
+        async def write_memory(args: dict) -> dict:
+            try:
+                write_section(self.project, args["section"], args["content"], actor="dolores")
+                return _result("ok")
+            except (ProjectError, KeyError) as e:
+                return _result(f"project_error: {e}", True)
+        return write_memory
+
+    def _contract_tool(self):
+        @tool("issue_contract", (
+            "Envía un contrato de ejecución a MiniMax (Ejecutor). Úsalo para cualquier cambio de código. "
+            "Devuelve el reporte de ejecución y validación, o 'pending_human_approval' si risk=high."
+        ), CONTRACT_SCHEMA)
+        async def issue_contract(args: dict) -> dict:
+            if not all(k in args for k in CONTRACT_SCHEMA["required"]):
+                return _result(json.dumps({"INVALID_INPUT": args}, default=str), True)
+            self.thread.attempts += 1
+            if self.thread.attempts > MAX_ATTEMPTS:
+                return _result("attempt_limit_reached: detené el ciclo y consultá al humano.", True)
+            self.thread.contract_seq += 1
+            contract = {"contract_id": f"C-{self.thread.contract_seq:04d}", "project": self.project.project_id,
+                        "attempt": self.thread.attempts, **args}
+            if selfmod.is_self(self.project):
+                contract["risk"] = "high"  # automejora: siempre con el "sí" del humano, decida lo que decida el modelo
+            try:
+                await self.ui.on_contract(contract)
+                if contract["risk"] == "high":
+                    self.thread.pending_contract = contract
+                    return _result(f"pending_human_approval: {contract['contract_id']} espera confirmación por voz.")
+                report = await self._dispatch(contract)
+                return _result(report.for_strategist(), report.status != "ok")
+            except ProjectError as e:
+                return _result(f"project_error: {e}", True)
+        return issue_contract
+
+    async def _dispatch(self, contract: dict) -> ExecutionReport:
+        report = await execute_contract(contract, self.project)
+        failure = report.first_failure
+        if report.status != "ok":
+            append_error(self.project, contract["contract_id"],
+                         failure.command if failure else "minimax",
+                         failure.exit_code if failure else -1,
+                         failure.signature if failure else report.executor_summary)
+        write_section(self.project, "handoff",
+                      f"**{contract['contract_id']}** · {report.status} · {report.executor_summary}\n"
+                      f"Archivos: {', '.join(report.files_changed) or '—'}")
+        await self.ui.on_report(report)
+        return report
+
+
+def _classify(e: Exception) -> BrainError:
+    if isinstance(e, BrainError):
+        return e
+    name, text = type(e).__name__, str(e).lower()
+    if name == "CLINotFoundError":
+        return BrainError("cli_missing", str(e))
+    if any(s in text for s in ("login", "not logged", "authenticat", "401", "invalid api key", "oauth")):
+        return BrainError("auth", str(e))
+    if any(s in text for s in ("usage limit", "rate limit", "limit reached", "429")):
+        return BrainError("usage_limit", str(e))
+    return BrainError("other", str(e))
+
+
+def brain_for(project: Project, thread: ProjectThread) -> Brain:
+    if thread.brain is None:
+        thread.brain = Brain(project, thread)
+    return thread.brain

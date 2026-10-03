@@ -1,0 +1,55 @@
+{
+  "custom_fonts": [
+    "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Cormorant+Garamond:wght@500;600&display=swap"
+  ],
+  "variables": {
+    "light": {
+      "--font-sans": "'Inter', sans-serif",
+      "--background": "40 25% 95%",
+      "--foreground": "30 12% 10%",
+      "--card": "40 22% 91%",
+      "--card-foreground": "30 12% 10%",
+      "--popover": "40 25% 96%",
+      "--popover-foreground": "30 12% 10%",
+      "--primary": "18 68% 42%",
+      "--primary-foreground": "40 30% 97%",
+      "--secondary": "38 18% 86%",
+      "--secondary-foreground": "30 12% 12%",
+      "--muted": "38 18% 88%",
+      "--muted-foreground": "30 8% 38%",
+      "--accent": "38 18% 86%",
+      "--accent-foreground": "30 12% 10%",
+      "--border": "36 14% 80%",
+      "--input": "36 14% 80%",
+      "--ring": "18 68% 42%",
+      "--sidebar-background": "40 22% 92%",
+      "--sidebar-foreground": "30 12% 12%",
+      "--sidebar-accent": "38 18% 86%",
+      "--sidebar-border": "36 14% 80%"
+    },
+    "dark": {
+      "--font-sans": "'Inter', sans-serif",
+      "--background": "30 10% 6%",
+      "--foreground": "40 22% 88%",
+      "--card": "30 8% 10%",
+      "--card-foreground": "40 22% 88%",
+      "--popover": "30 8% 9%",
+      "--popover-foreground": "40 22% 88%",
+      "--primary": "18 72% 52%",
+      "--primary-foreground": "40 30% 97%",
+      "--secondary": "30 7% 15%",
+      "--secondary-foreground": "40 22% 88%",
+      "--muted": "30 7% 14%",
+      "--muted-foreground": "35 10% 58%",
+      "--accent": "30 7% 16%",
+      "--accent-foreground": "40 22% 90%",
+      "--border": "30 7% 17%",
+      "--input": "30 7% 17%",
+      "--ring": "18 72% 52%",
+      "--sidebar-background": "30 10% 5%",
+      "--sidebar-foreground": "40 22% 85%",
+      "--sidebar-accent": "30 7% 14%",
+      "--sidebar-border": "30 7% 14%"
+    }
+  }
+}

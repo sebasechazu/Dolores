@@ -1,0 +1,5 @@
+chainlit>=2.0
+claude-agent-sdk  # Dolores piensa con tu Claude Code (suscripción Pro)
+faster-whisper
+edge-tts
+requests  # requerido por traceloop (dep. transitiva de chainlit) y no declarado
