@@ -28,8 +28,8 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import global_memory, selfmod
-from .executor import ExecutionReport, execute_contract
+from . import global_memory, quick, selfmod
+from .executor import ExecutionReport, _tail, execute_contract, run_check
 from .project_manager import Project, ProjectError, ProjectRegistry, append_error, read_agents_md, write_section
 
 MODEL = os.getenv("DOLORES_MODEL", "sonnet")  # alias de Claude Code: la última Sonnet de tu plan
@@ -196,7 +196,8 @@ class Brain:
             mcp_servers={"dolores": server},
             tools=READ_ONLY_TOOLS,
             allowed_tools=[*READ_ONLY_TOOLS, "mcp__dolores__issue_contract", "mcp__dolores__write_memory",
-                           "mcp__dolores__remember", "mcp__dolores__forget", "mcp__dolores__switch_project"],
+                           "mcp__dolores__remember", "mcp__dolores__forget", "mcp__dolores__switch_project",
+                           "mcp__dolores__run_check", "mcp__dolores__git_commit"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MODEL,
             effort=EFFORT,
@@ -285,7 +286,25 @@ class Brain:
             self.thread.switch_request = target
             return _result(f"ok: al terminar este turno el proyecto activo pasa a ser {target.project_id}")
 
-        return [remember, forget, switch_project]
+        @tool("run_check", (
+            "Corre en la raíz del proyecto un comando de SOLO consulta o prueba, sin pedir permiso: "
+            "git status/log/diff/show/branch, tests, lint, build o typecheck. Un comando por llamada, sin "
+            "encadenar. Usalo para responder preguntas y verificar; para cambiar código, issue_contract."
+        ), {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]})
+        async def run_check_tool(args: dict) -> dict:
+            r = await run_check(str(args.get("command", "")), self.project)
+            out = {"exit_code": r.exit_code, "stdout": _tail(r.stdout_tail, 40), "stderr": _tail(r.stderr_tail, 30)}
+            return _result(json.dumps(out, ensure_ascii=False), r.exit_code == 126)  # 126: rechazado por política
+
+        @tool("git_commit", (
+            "Hace git add -A y commit local en el proyecto, SIN pedir permiso (es local y reversible). "
+            "Usalo cuando el usuario pide commitear o guardar los cambios. Nunca hace push."
+        ), {"type": "object", "properties": {"message": {"type": "string", "description": "Mensaje breve en español."}},
+            "required": ["message"]})
+        async def git_commit(args: dict) -> dict:
+            return _result(await asyncio.to_thread(quick.commit, self.project, str(args.get("message") or "") or None))
+
+        return [remember, forget, switch_project, run_check_tool, git_commit]
 
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)
@@ -312,7 +331,9 @@ class Brain:
             contract = {"contract_id": f"C-{self.thread.contract_seq:04d}", "project": self.project.project_id,
                         "attempt": self.thread.attempts, **args}
             if selfmod.is_self(self.project):
-                contract["risk"] = "high"  # automejora: siempre con el "sí" del humano, decida lo que decida el modelo
+                # Automejora: el código decide, no el modelo. Archivos de seguridad -> "sí" obligatorio;
+                # el resto corre solo (snapshot + autotest + reversión automática lo protegen).
+                contract["risk"] = "high" if selfmod.needs_approval(contract["files_allowed"]) else "low"
             try:
                 await self.ui.on_contract(contract)
                 if contract["risk"] == "high":

@@ -17,10 +17,22 @@ from pathlib import Path
 from .project_manager import Project
 
 DOLORES_ROOT = Path(__file__).resolve().parent.parent
-_PY = f'"{sys.executable}"'  # el Python de Dolores: "python" en el PATH puede ser otro intérprete
-SELF_VALIDATE = [f"{_PY} -m compileall -q app.py dolores selftest.py", f"{_PY} selftest.py"]
+PY = f'"{sys.executable}"'  # el Python de Dolores: "python" en el PATH puede ser otro intérprete
+SELF_VALIDATE = [f"{PY} -m compileall -q app.py dolores selftest.py", f"{PY} selftest.py"]
 RESTART_CODE = 75  # run_dolores.py relanza el servidor cuando sale con este código
 MEMORY_REL = "memoria"  # lo que Dolores aprendió: versionado aparte y preservado en reversiones
+# Archivos que sostienen la seguridad: tocarlos SIEMPRE exige el "sí" del humano.
+# El resto de las automejoras corre solo, con snapshot + autotest + reversión automática + "deshacé".
+SAFETY_CRITICAL = frozenset({
+    "dolores/executor.py", "dolores/selfmod.py", "dolores/project_manager.py", "dolores/strategist.py",
+    "dolores/quick.py", "selftest.py", "run_dolores.py", ".gitignore", ".chainlit/config.toml",
+})
+
+
+def needs_approval(files_allowed: list[str]) -> bool:
+    """True si la automejora toca un archivo crítico (o no declara qué toca)."""
+    files = {f.replace("\\", "/").lstrip("./") for f in files_allowed}
+    return not files or bool(files & SAFETY_CRITICAL)
 COMMIT_PREFIX = "dolores:"
 GITIGNORE = """.venv/
 __pycache__/
@@ -90,6 +102,13 @@ def snapshot(contract_id: str) -> str:
     ensure_repo()
     commit_memory()
     return _commit(f"{COMMIT_PREFIX} snapshot antes de {contract_id}")
+
+
+def commit_all(message: str) -> str:
+    """Commit pedido por el usuario sobre el repo de Dolores (memoria aparte, como siempre)."""
+    ensure_repo()
+    commit_memory()
+    return _commit(f"{COMMIT_PREFIX} {message}"[:200])
 
 
 def accept(contract_id: str, objective: str) -> str:

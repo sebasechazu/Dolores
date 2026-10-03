@@ -18,7 +18,7 @@ from pathlib import Path
 
 import chainlit as cl
 
-from dolores import intents, selfmod, voice
+from dolores import intents, quick, selfmod, voice
 from dolores.executor import ExecutionReport
 from dolores.project_manager import Project, ProjectError, ProjectRegistry
 from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for
@@ -26,7 +26,8 @@ from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for
 registry = ProjectRegistry()
 if "dolores" not in registry.all():  # Dolores es un proyecto más: "abrí el proyecto dolores" para mejorarla
     registry.register(selfmod.DOLORES_ROOT, "dolores")
-threading.Thread(target=voice.warmup, daemon=True).start()  # Whisper cargado antes de la primera frase
+if not os.getenv("DOLORES_NO_WARMUP"):  # Whisper (respaldo de MiniMax) cargado antes de la primera frase
+    threading.Thread(target=voice.warmup, daemon=True).start()
 
 
 # ------------------------------------------------------------------ estado de sesión
@@ -171,6 +172,11 @@ async def handle(text: str, speak: bool) -> None:
                 return await _switch_to(registry.resolve(mentioned[0]), speak)
             names = ", ".join(registry.all()) or "ninguno"
             return await say(f"No hay proyecto activo. Tengo: {names}. ¿Cuál abro?", speak)
+
+        if intent.kind == "chat" and (q := quick.match(text)):  # consulta frecuente: sin IA
+            print(f"[quick] {q.name}", flush=True)
+            await ui_state("thinking")
+            return await say(await quick.execute(q, project, text), speak)
 
         await ui_state("thinking")
         reply = cl.Message(content="", author="Dolores")

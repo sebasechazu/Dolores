@@ -32,6 +32,42 @@ STDERR_TAIL = 60
 SUMMARY_MAX = 160  # caracteres: MiniMax tiende a explayarse; Dolores solo necesita el hecho
 
 FORBIDDEN = re.compile(r"\b(rm\s+-rf|git\s+(push|reset\s+--hard|clean)|del\s+/s|format\s+[a-z]:|Remove-Item.*-Recurse)\b", re.I)
+# Comandos que Dolores puede correr SIN aprobación: solo consultan o prueban, nunca cambian código.
+_CHECK_ALLOWED = re.compile(
+    r"^(?:git\s+(?:status|log|diff|show|branch|remote\s+-v|ls-files|blame|rev-parse|describe|shortlog|stash\s+list)\b"
+    r"|(?:python3?|py|\"[^\"]*python(?:\.exe)?\")\s+(?:-m\s+(?:pytest|compileall|unittest|mypy|ruff\s+check)|selftest\.py)\b"
+    r"|(?:pytest|mypy|ruff\s+check|eslint|tsc\s+--noEmit|cargo\s+(?:test|check|clippy)|go\s+(?:test|vet))\b"
+    r"|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|lint|build|typecheck|check)\b"
+    r"|node\s+--test\b)",
+    re.I,
+)
+_CHAINING = re.compile(r"&&|\|\||[;|<>`]|\$\(|\n")
+
+
+def check_command_problem(command: str) -> str | None:
+    """None si el comando es de solo consulta/prueba; si no, el motivo del rechazo."""
+    cmd = command.strip()
+    if not cmd:
+        return "comando vacío"
+    if _CHAINING.search(cmd):
+        return "no se permiten comandos encadenados, pipes ni redirecciones"
+    if FORBIDDEN.search(cmd):
+        return "comando destructivo"
+    if not _CHECK_ALLOWED.match(cmd):
+        return ("solo consultas y pruebas: git status/log/diff/show/branch, tests, lint, build o typecheck. "
+                "Para cambiar algo, mandá un contrato")
+    return None
+
+
+async def run_check(command: str, project: Project, timeout: int = 300) -> CommandResult:
+    """Corre un comando de consulta/prueba en la raíz del proyecto (sin aprobación humana)."""
+    if problem := check_command_problem(command):
+        return CommandResult(command, 126, "", problem, problem)
+    if selfmod.is_self(project):  # en el repo de Dolores, "python" es su venv (no el del PATH)
+        command = re.sub(r"^(?:python3?|py)\b", lambda _: selfmod.PY, command.strip(), count=1)
+    return await _run(command, project, timeout)
+
+
 ERROR_LINE = re.compile(r"(error|exception|failed|traceback|TS\d{4}|E\d{3,4})", re.I)
 
 

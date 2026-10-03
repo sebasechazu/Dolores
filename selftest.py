@@ -15,6 +15,7 @@ from pathlib import Path
 
 os.environ["DOLORES_HOME"] = tempfile.mkdtemp(prefix="dolores-selftest-")  # nunca tocar el registro real
 os.environ["DOLORES_MEMORY"] = os.path.join(os.environ["DOLORES_HOME"], "global.md")  # ni la memoria real
+os.environ["DOLORES_NO_WARMUP"] = "1"  # importar app.py no debe cargar Whisper
 
 FAILURES: list[str] = []
 if __name__ == "__main__":
@@ -95,6 +96,33 @@ def _forbidden():
     for cmd in ["rm -rf /", "git push origin main", "git reset --hard HEAD~3", "Remove-Item x -Recurse"]:
         assert FORBIDDEN.search(cmd), cmd
     assert not FORBIDDEN.search("python -m pytest")
+
+
+@check("run_check: Dolores prueba sin permiso, pero solo consultas y pruebas")
+def _run_check_policy():
+    from dolores.executor import check_command_problem
+    for ok in ["git status", "git log --oneline -n 5", "git diff", "python -m pytest -q", "pnpm test",
+               "npm run build", "python selftest.py"]:
+        assert check_command_problem(ok) is None, ok
+    for bad in ["git commit -m x", "git push", "git reset --hard", "rm -rf src", "git status && del x",
+                "git log | more", "python script.py", "pip install x", "echo x > a.txt", "npm install"]:
+        assert check_command_problem(bad), bad
+
+
+@check("comandos rápidos: frases fijas sin IA, pedidos compuestos van a Dolores")
+def _quick():
+    from dolores import quick
+    from dolores.executor import CommandResult
+    cases = {"¿Hay cambios git por hacer?": "git_status", "Dolores, estado de git": "git_status",
+             "últimos commits": "git_log", "¿En qué rama estoy?": "git_branch",
+             "Corré los tests": "tests", "¿Pasan los tests?": "tests", "Compilá": "build",
+             "Corré los tests y arreglá lo que falle": None, "arreglá el login": None}
+    for text, name in cases.items():
+        got = quick.match(text)
+        assert (got.name if got else None) == name, f"{text!r} -> {got and got.name}"
+    status = next(q for q in quick.QUICK if q.name == "git_status").summarize(CommandResult("git status", 0, " M app.py\n?? dolores/quick.py\n", "", ""))
+    assert status == "Hay 2 archivos con cambios: app.py y quick.py.", status
+    assert next(q for q in quick.QUICK if q.name == "git_status").summarize(CommandResult("git status", 0, "", "", "")) == "No hay cambios pendientes."
 
 
 @check("ejecutor: MiniMax no tiene terminal")
@@ -186,13 +214,35 @@ def _global_memory():
     assert gm.forget("una sola frase") == 1 and "una sola frase" not in gm.render()
 
 
-@check("automejora: el repo de Dolores siempre exige aprobación")
+@check("automejora: aprobación obligatoria si toca archivos de seguridad")
 def _selfmod():
     from dolores import selfmod
     from dolores.project_manager import Project
     assert selfmod.is_self(Project("dolores", selfmod.DOLORES_ROOT))
     assert not selfmod.is_self(Project("otro", Path(tempfile.mkdtemp())))
     assert any(cmd.endswith("selftest.py") for cmd in selfmod.SELF_VALIDATE)
+    for critical in (["dolores/executor.py"], ["public/dolores.css", "selftest.py"], ["./dolores/selfmod.py"], []):
+        assert selfmod.needs_approval(critical), critical
+    for safe in (["public/dolores.css"], ["dolores/voice.py", "prompts/dolores_system.md"], ["app.py"]):
+        assert not selfmod.needs_approval(safe), safe
+
+
+@check("commit local: por voz y sin confirmación, nunca push")
+def _commit():
+    import subprocess
+    from dolores import quick
+    from dolores.project_manager import ProjectRegistry
+    for phrase in ["Ah, comita todo.", "commiteá", "hacé un commit", "guardá los cambios"]:
+        got = quick.match(phrase)
+        assert got and got.name == "commit", phrase
+    root = Path(tempfile.mkdtemp())
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    project = ProjectRegistry().resolve(str(root))  # crea agents.md
+    (root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    said = quick.commit(project)
+    assert said.startswith("Commit hecho con 2 archivos"), said
+    assert quick.commit(project) == "No hay nada para commitear."
+    assert "push" not in Path(quick.__file__).read_text(encoding="utf-8").split("def commit", 1)[1].split("async def", 1)[0].replace("Nunca hace push", "")
 
 
 if __name__ == "__main__":

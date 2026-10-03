@@ -46,7 +46,10 @@ def _model() -> WhisperModel:
 
 
 def warmup() -> None:
-    _model()
+    try:
+        _model()
+    except Exception as e:  # noqa: BLE001 — sin red o sin modelo: se reintenta al primer uso del respaldo
+        print(f"[voz] no pude precargar Whisper: {e}", flush=True)
 
 
 # ------------------------------------------------------------------ entrada: detección de frases

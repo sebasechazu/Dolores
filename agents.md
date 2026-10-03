@@ -11,8 +11,8 @@ last_sync: 2026-10-03T00:00:00Z
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
 
-> Este proyecto ES Dolores. Todo cambio acá es una automejora: el backend fuerza aprobación
-> humana, toma un snapshot con git, corre el autotest y revierte si algo falla.
+> Este proyecto ES Dolores. Todo cambio acá es una automejora: el backend toma un snapshot con git,
+> corre el autotest y revierte si algo falla. Pide aprobación solo si toca archivos de seguridad.
 > El código nuevo recién corre cuando el humano dice "reiniciate".
 
 ## 01 · Profile
@@ -61,8 +61,12 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 - Romper la interfaz solo de voz ni el tope de palabras habladas.
 - Agregar dependencias sin que el contrato lo autorice.
 
-### PREGUNTAR ANTES (risk: high — ya forzado por el backend)
-- Todo cambio en este repo.
+### PREGUNTAR ANTES (risk: high — lo decide el backend, no el modelo)
+- Solo cambios que tocan archivos de seguridad: executor, selfmod, project_manager, strategist,
+  quick, selftest, run_dolores, .gitignore, config de Chainlit.
+- El resto (voz, interfaz, prompt, intents, app) corre sin preguntar: snapshot, autotest y reversión
+  automática lo protegen, y el humano puede decir "deshacé el último cambio".
+- Commitear no requiere permiso (herramienta git_commit). Push: nunca.
 <!-- DOLORES:END rules -->
 
 ## 04 · Bicameral Memory
