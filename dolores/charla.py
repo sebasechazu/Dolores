@@ -20,8 +20,8 @@ from pathlib import Path
 
 MODEL_PATH = Path(os.getenv("DOLORES_CHAT_MODEL", Path.home() / ".dolores" / "modelos" / "charla.gguf"))
 NOMBRE_MODELO = Path(MODEL_PATH).name or "charla.gguf"  # lo que hay que bajar, por si falta
-URL_MODELO = ("https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/"
-              "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+URL_MODELO = ("https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/"
+              "qwen2.5-1.5b-instruct-q4_k_m.gguf")  # 1,1 GB: el de 0.5B no sostiene dos oraciones en español
 MIN_BYTES_MODELO = 200 * 1024 * 1024  # una descarga a medias o corrupta no sirve como modelo
 
 ESTILO_SISTEMA = (
