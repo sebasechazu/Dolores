@@ -360,21 +360,21 @@ def _historial():
         shutil.rmtree(tmp, ignore_errors=True)  # el historial real de ningún proyecto se toca
 
 
-@check("charla local: clasifica y degrada sin modelo")
+@check("charla: clasifica y degrada sin clave de MiniMax")
 def _charla():
+    import asyncio
     from dolores import charla
+    assert isinstance(charla.available(), bool)  # sin red: solo mira la clave
+    clave = os.environ.pop("MINIMAX_API_KEY", None)
     try:
-        import llama_cpp  # noqa: F401  (importar no carga el modelo ni toca la red)
-        hay_lib = True
-    except Exception:
-        hay_lib = False  # no instalada: available() tiene que dar False sin romperse
-    disponible = charla.available()  # sin red y sin cargar el modelo
-    assert isinstance(disponible, bool), disponible
-    assert disponible is (hay_lib and charla.modelo_valido()), (hay_lib, disponible)
-    if not hay_lib:
-        assert disponible is False, "sin llama_cpp no puede decir que está"
-    assert charla.MODEL_PATH.suffix == ".gguf", charla.MODEL_PATH
-    assert charla.NOMBRE_MODELO.endswith(".gguf") and charla.URL_MODELO.endswith(".gguf")
+        async def _correr(texto):
+            return "".join([t async for t in charla.responder(texto, [])])
+        assert charla.available() is False, "sin clave no puede decir que está"
+        assert asyncio.run(_correr("contame un chiste")) == "", "sin clave no habla: el cerebro toma el turno"
+        assert asyncio.run(_correr("hola, ¿cómo estás?")) != "", "las frases fijas no necesitan clave"
+    finally:
+        if clave is not None:
+            os.environ["MINIMAX_API_KEY"] = clave
     assert charla.es_charla("¿qué onda?") is True
     assert charla.es_charla("arreglá el error del login") is False
     assert charla.es_charla("ok") is False, "una sola palabra no alcanza"
@@ -393,6 +393,13 @@ def _charla():
     assert charla.es_charla_explicito("dale, charlame un rato") == "on"
     assert charla.es_charla_explicito("volvamos al código") == "off"
     assert charla.es_charla_explicito("arreglá el login") == ""
+    # Saludos e identidad los contesta una frase escrita a mano, sin gastar ni una llamada
+    for dicho, esperado in (("Hola Dolores, ¿cómo estás?", "Bien"), ("¿Cómo te llamás?", "Soy Dolores"),
+                            ("Tú eres Dolores. La asistente de Sebastián. Yo soy Sebastián, el que te habla.",
+                             "vos sos Sebastián"), ("gracias, chau", None), ("hola", "Hola")):
+        fija = charla.respuesta_fija(dicho)
+        assert (fija is None) if esperado is None else (fija and esperado in fija), (dicho, fija)
+    assert charla.respuesta_fija("arreglá el error del login") is None, "el trabajo nunca tiene frase fija"
 
 
 @check("charla: el enrutado no rompe el cerebro")
@@ -401,7 +408,7 @@ def _charla_ruta():
     from dolores import charla
     assert charla.es_charla_explicito("dale, charlame un rato") == "on"
     assert charla.es_charla_explicito("volvamos al código") == "off"
-    assert isinstance(charla.available(), bool)  # sin red y sin cargar el modelo
+    assert isinstance(charla.available(), bool)  # sin red: solo mira la clave
 
 
 @check("charla: los espacios sobreviven a la limpieza por pedazo")

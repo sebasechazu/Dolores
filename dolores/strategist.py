@@ -98,20 +98,26 @@ def find_claude_exe() -> str | None:
     """claude.exe nativo. En Windows el SDK rechaza el claude.cmd de npm (riesgo de inyección vía cmd.exe).
 
     Orden: DOLORES_CLAUDE_EXE > instalación nativa (~/.local/bin) > el que trae la app de escritorio
-    de Claude (la carpeta cambia con cada actualización: se toma la versión más nueva).
+    de Claude (la carpeta cambia con cada actualización: se toma la versión más nueva) > el binario
+    nativo que viene dentro del paquete de npm. APPDATA no siempre llega al proceso (según cómo lo
+    lanzó Windows): si falta, se deriva del home. Si nada aparece, el SDK busca por su cuenta y en
+    Windows termina en el claude.cmd de npm, que rechaza.
     """
     if explicit := os.getenv("DOLORES_CLAUDE_EXE"):
         return explicit
     native = Path.home() / ".local" / "bin" / "claude.exe"
     if native.is_file():
         return str(native)
-    desktop = Path(os.getenv("APPDATA", "")) / "Claude" / "claude-code"
-    candidates = [p for p in desktop.glob("*/*/claude.exe") if p.is_file()]
+    roaming = Path(os.getenv("APPDATA") or Path.home() / "AppData" / "Roaming")
+    candidates = [p for p in (roaming / "Claude" / "claude-code").glob("*/*/claude.exe") if p.is_file()]
 
     def version(p: Path) -> tuple:
         return tuple(int(x) if x.isdigit() else 0 for x in p.parent.parent.name.split("."))
 
-    return str(max(candidates, key=version)) if candidates else None  # None: el SDK busca por su cuenta
+    if candidates:
+        return str(max(candidates, key=version))
+    npm_exe = roaming / "npm" / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+    return str(npm_exe) if npm_exe.is_file() else None
 
 
 class BrainError(Exception):
@@ -228,6 +234,8 @@ class Brain:
         # Modo bajo consumo: el mismo Claude Code, pero apuntando a la API de MiniMax con el entorno
         # aislado del ejecutor (nunca las credenciales de la suscripción Pro).
         low = lowpower.is_on()
+        cli = find_claude_exe()
+        print(f"[cerebro] claude.exe: {cli or 'no encontrado (el SDK busca solo)'} | bajo consumo: {low}", flush=True)
         return ClaudeAgentOptions(
             system_prompt=SYSTEM_PROMPT,
             cwd=str(self.project.root),
@@ -244,7 +252,7 @@ class Brain:
             model=MINIMAX_MODEL if low else MODEL,
             env=executor_env() if low else {},
             effort=EFFORT,
-            cli_path=find_claude_exe(),
+            cli_path=cli,
         )
 
     async def _turn(self, client: ClaudeSDKClient, text: str, ui: UIHooks) -> str:
@@ -286,7 +294,7 @@ class Brain:
                 u = getattr(msg, "usage", None)  # tokens de esta respuesta: alimenta el medidor del orbe
                 if u is not None:  # en bajo consumo el cerebro es MiniMax: el medidor no miente
                     source = "minimax" if lowpower.is_on() else "claude"
-                    usage.add(source, getattr(u, "input_tokens", 0) + getattr(u, "output_tokens", 0))
+                    usage.add(source, usage.tokens_de(u))
             elif isinstance(msg, ResultMessage) and msg.is_error:
                 raise _classify(RuntimeError(msg.result or ", ".join(map(str, msg.errors or [])) or msg.subtype))
         return "".join(spoken)

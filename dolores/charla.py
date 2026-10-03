@@ -1,44 +1,59 @@
-"""Charla local: cuando lo que se dice no es trabajo, lo contesta un modelo chico en la máquina.
+"""Charla liviana: cuando lo que se dice no es trabajo, la contesta MiniMax y no el cerebro.
 
-La idea es no gastar del cerebro: es_charla() decide si el turno es charla social o ayuda de la
-interfaz. Si lo es y hay un modelo GGUF local, responde con llama.cpp, sin red y sin clave.
-Cualquier otra cosa —aunque no hable de trabajo— la piensa el cerebro, que sí sabe del proyecto.
-Si no hay modelo (o no está llama_cpp), el módulo degrada: available() da False y responder() no
-dice nada, y la app sigue mandando el mensaje al cerebro como siempre.
-
-    python -c "import dolores.charla as c; print(c.available())"
-
-Para usarlo, bajá un GGUF chico y dejalo en ~/.dolores/modelos/charla.gguf, o apuntá
-DOLORES_CHAT_MODEL a otro archivo. El import de llama_cpp está protegido: sin la librería
-instalada, importar este módulo no falla.
+La idea es no gastar de la suscripción de Claude. es_charla() decide si el turno es charla social;
+si lo es, responder() lo contesta con una frase escrita a mano (saludos, quién es, gracias) o, si no
+hay una, con una llamada corta a MiniMax: el mismo Claude Code sin herramientas y con el entorno
+aislado del ejecutor. Cualquier otra cosa —trabajo, código o preguntas que piden el proyecto o la
+memoria— la piensa el cerebro. Sin clave de MiniMax, available() da False y la app sigue con el cerebro.
 """
 from __future__ import annotations
 
 import asyncio
 import os
 import re
-import threading
 import unicodedata
-from pathlib import Path
 
-MODEL_PATH = Path(os.getenv("DOLORES_CHAT_MODEL", Path.home() / ".dolores" / "modelos" / "charla.gguf"))
-NOMBRE_MODELO = Path(MODEL_PATH).name or "charla.gguf"  # lo que hay que bajar, por si falta
-URL_MODELO = ("https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/"
-              "qwen2.5-1.5b-instruct-q4_k_m.gguf")  # 1,1 GB: el de 0.5B no sostiene dos oraciones en español
-MIN_BYTES_MODELO = 200 * 1024 * 1024  # una descarga a medias o corrupta no sirve como modelo
+from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, StreamEvent, query
+
+from . import usage
+from .executor import MINIMAX_MODEL, executor_env
+from .strategist import find_claude_exe
+
+TIMEOUT_S = 40  # una charla que se cuelga no puede dejar muda a la voz
 
 ESTILO_SISTEMA = (
-    "Sos la voz chica de Dolores, la interfaz de voz de Sebastián. Solo hacés charla liviana: "
-    "saludás, contás cómo estás y decís algo corto y común. Respondés en español rioplatense, "
-    "en un máximo de dos oraciones, sin markdown y sin código. No tenés proyectos, archivos ni "
-    "código: si te preguntan algo de eso, no lo inventes."
+    "Vos sos Dolores, la asistente de voz de Sebastián. Sos mujer: analítica, directa y tranquila. "
+    "Quien te habla es Sebastián, el dueño: vos no sos él ni lo llamás Dolores. Hablás en español "
+    "rioplatense (voseo), en primera persona. Todo lo que escribís se dice en voz alta: máximo 25 "
+    "palabras, una o dos oraciones cortas, sin markdown, sin listas, sin código y sin palabras en "
+    "inglés. Sin relleno: nada de \"¡Claro!\", \"Perfecto\" ni \"¿en qué puedo ayudarte?\". Ahora solo "
+    "charlás. No tenés a mano el proyecto, los archivos ni la memoria: si te piden algo de eso, "
+    "decí que lo vas a mirar con tu cerebro y no lo inventes."
 )
 
-# La IA local es la voz chica de la interfaz: saluda, contesta cómo está y ayuda a usarla.
-# TODO lo demás sube al cerebro, aunque no diga ninguna palabra de trabajo: un modelo chico no
-# tiene el proyecto, ni la memoria, ni por qué inventar una respuesta. La lista es blanca a
-# propósito, y corta: en negro, "no menciona trabajo" convertía al modelo local en el que
-# atendía por defecto y ahí era donde inventaba cosas.
+# Respuestas escritas a mano para lo que no hace falta pensar ni gastar: saludos, cómo está, quién es
+# y agradecimientos. Se compara el turno ENTERO ya normalizado (sin tildes, sin signos y sin la
+# palabra "dolores"), así que "hola dolores, ¿cómo estás?" entra.
+_SALUDO = r"(?:hola|buenas?|buenos? dias?|buenas? tardes|buenas? noches|che|holis|buen dia)"
+_FIJAS: tuple[tuple[str, str], ...] = (
+    (rf"{_SALUDO}", "Hola, Sebastián."),
+    (rf"(?:{_SALUDO} )?(?:como estas|como andas|como vas|como te va|que tal|todo bien|como te sentis)",
+     "Bien, Sebastián. Lista para lo que necesites."),
+    (rf"(?:{_SALUDO} )?(?:como te llamas|quien sos|quien eres|que nombre tenes|cual es tu nombre)",
+     "Soy Dolores, tu asistente."),
+    (r"(?:tu eres|vos sos|tu sos|sos|eres) la asistente de sebastian(?: yo soy sebastian(?: el que te habla)?)?"
+     r"|(?:tu eres|vos sos|tu sos|sos|eres)(?: la asistente de sebastian)? yo soy sebastian(?: el que te habla)?",
+     "Sí, soy Dolores y vos sos Sebastián."),
+    (r"(?:muchas )?gracias(?: dolores)?", "De nada."),
+    (r"(?:adios|nos vemos|hasta luego|chau)", "Nos vemos, Sebastián."),
+    (r"(?:me escuchas|me ois|estas ahi|me sentis bien)", "Sí, te escucho bien."),
+    (r"(?:que podes hacer|que sabes hacer|que me podes decir|como funcionas)",
+     "Charlo con vos, miro el código, planifico cambios y corro pruebas. Eso último lo hago con mi cerebro."),
+)
+
+# La lista es blanca a propósito, y corta: en negro, "no menciona trabajo" mandaba a la charla preguntas
+# que piden el proyecto o la memoria, y ahí es donde un modelo sin contexto inventa. Lo que no está acá
+# sube al cerebro, aunque no diga ninguna palabra de trabajo.
 _PIEZA = (
     r"hola|buenas?|buenos? dias?|buenas? tardes|buenas? noches|che|holis|buen dia|buenisimo"
     r"|que onda|que mal|que pasa|que tenes|que haces|que tal"
@@ -57,17 +72,6 @@ MAX_PALABRAS_FRASE = 5  # el pedido explícito se busca en las primeras palabras
 FRASES_ON = ("charla", "charlame", "charlá", "hablamos", "modo charla", "sin programar", "contame algo")
 FRASES_OFF = ("trabaja", "trabajá", "trabajemos", "modo trabajo", "programemos", "volvamos al codigo")
 
-# Un 1.5B cuantizado sin esto se cae en "oh oh oh oh" y repite hasta llenar el presupuesto.
-MAX_TOKENS = 90  # el prompt pide dos oraciones: 160 lo dejaba de largo
-TEMPERATURA = 0.7
-TOP_P = 0.9
-PENALIZACION_REPETICION = 1.15
-REPETICIONES_SEGUIDAS = 8  # el mismo token seguido tantas veces: se corta ahí
-
-_FIN = object()  # centinela para cerrar el flujo del hilo
-
-_modelo = None  # caché a nivel de módulo: el modelo se carga una sola vez por proceso
-
 
 def _normalizar(texto: str) -> str:
     """Minúsculas y sin tildes, para comparar como habla la transcripción."""
@@ -75,21 +79,9 @@ def _normalizar(texto: str) -> str:
     return re.sub(r"[^\w\s]", " ", plano)
 
 
-def modelo_valido() -> bool:
-    """True si el GGUF está entero: existe y pesa lo que tiene que pesar. No lo carga."""
-    try:
-        return MODEL_PATH.is_file() and MODEL_PATH.stat().st_size > MIN_BYTES_MODELO
-    except OSError:
-        return False
-
-
 def available() -> bool:
-    """True solo si hay modelo en disco y llama_cpp importable. No carga nada."""
-    try:
-        import llama_cpp  # noqa: F401
-    except Exception:
-        return False
-    return modelo_valido()
+    """True si hay clave de suscripción de MiniMax. No llama a la red."""
+    return os.getenv("MINIMAX_API_KEY", "").startswith("sk-cp-")
 
 
 def es_charla(texto: str) -> bool:
@@ -104,7 +96,7 @@ def es_charla(texto: str) -> bool:
 
 
 def es_charla_explicito(texto: str) -> str:
-    """"on", "off" o "" según si el humano pidió hablar en local o volver al trabajo."""
+    """"on", "off" o "" según si el humano pidió charlar o volver al trabajo."""
     plano = _normalizar(texto or "")
     if not plano:
         return ""
@@ -116,75 +108,54 @@ def es_charla_explicito(texto: str) -> str:
     return ""
 
 
-def cargar():
-    """Devuelve el objeto Llama, o None si no se pudo cargar (una sola vez por proceso)."""
-    global _modelo
-    if _modelo is not None:
-        return _modelo
-    try:
-        from llama_cpp import Llama
-    except Exception as exc:
-        print(f"[charla] llama_cpp no está disponible: {exc}")
+def respuesta_fija(texto: str) -> str | None:
+    """La respuesta escrita para este turno, o None si la contesta MiniMax. Determinista."""
+    plano = re.sub(r"\bdolores\b", " ", _normalizar(texto or ""))
+    plano = re.sub(r"\s+", " ", plano).strip()
+    if not plano:
         return None
-    try:
-        _modelo = Llama(model_path=str(MODEL_PATH), n_ctx=2048,
-                        n_threads=max(1, (os.cpu_count() or 2) // 2), verbose=False)
-    except Exception as exc:
-        print(f"[charla] no pude cargar {MODEL_PATH.name}: {exc}")
-        return None
-    return _modelo
+    for patron, respuesta in _FIJAS:
+        if re.fullmatch(patron, plano):
+            return respuesta
+    return None
 
 
-def warmup() -> None:
-    """Precargar el GGUF en un hilo de fondo: si no, el primer turno tarda 4 s solo en cargarlo."""
-    if not available():
-        return
-    cargar()
+def _prompt(texto: str, historial: list[tuple[str, str]]) -> str:
+    """El turno con la charla reciente, en texto: cada llamada a MiniMax arranca sin memoria."""
+    previo = [f"{'Dolores' if rol == 'dolores' else 'Sebastián'}: {dicho}" for rol, dicho in list(historial or [])[-6:]]
+    reciente = "Charla reciente:\n" + "\n".join(previo) + "\n\n" if previo else ""
+    return f"{reciente}Sebastián dice ahora: {texto}\nRespondé solo como Dolores, sin repetir su nombre."
 
 
 async def responder(texto: str, historial: list[tuple[str, str]]):
-    """Genera la respuesta en streaming. Si no hay modelo local, no genera nada."""
+    """Genera la respuesta en streaming. Sin clave o ante un fallo, no dice nada y el cerebro toma el turno."""
+    if (fija := respuesta_fija(texto)) is not None:
+        yield fija  # saludos e identidad: sin red, sin demora y sin que invente
+        return
     if not available():
         return
-    # Cargar el GGUF y generar son trabajo de CPU. En el hilo de eventos traban el micrófono:
-    # por eso la primera respuesta tardaba 4 s y se acumulaba el audio del usuario. Va en un hilo.
-    modelo = await asyncio.to_thread(cargar)
-    if modelo is None:
-        return
-    mensajes = [{"role": "system", "content": ESTILO_SISTEMA}]
-    for rol, dicho in list(historial or [])[-6:]:  # los últimos seis turnos, nada más
-        mensajes.append({"role": "assistant" if rol == "dolores" else "user", "content": dicho})
-    mensajes.append({"role": "user", "content": texto})
-
-    loop = asyncio.get_running_loop()
-    cola: asyncio.Queue = asyncio.Queue()
-    corte = threading.Event()
-
-    def _generar() -> None:
-        ultimo, repetido = "", 0
-        try:
-            flujo = modelo.create_chat_completion(
-                messages=mensajes, stream=True, max_tokens=MAX_TOKENS,
-                temperature=TEMPERATURA, top_p=TOP_P, repeat_penalty=PENALIZACION_REPETICION,
-            )
-            for trozo in flujo:
-                if corte.is_set():
-                    break
-                contenido = trozo["choices"][0].get("delta", {}).get("content")
-                if not contenido:
-                    continue
-                repetido = repetido + 1 if contenido == ultimo else 0
-                ultimo = contenido
-                if repetido >= REPETICIONES_SEGUIDAS:  # se trabó repitiendo: no gastes más
-                    break
-                loop.call_soon_threadsafe(cola.put_nowait, contenido)
-        finally:
-            loop.call_soon_threadsafe(cola.put_nowait, _FIN)
-
-    tarea = asyncio.create_task(asyncio.to_thread(_generar))
     try:
-        while (pedazo := await cola.get()) is not _FIN:
-            yield pedazo
-    finally:
-        corte.set()  # si el consumidor cortó antes, el hilo se entera en el próximo token
-        await tarea
+        opciones = ClaudeAgentOptions(
+            system_prompt=ESTILO_SISTEMA,
+            tools=[],  # charla pura: nada de leer ni tocar archivos
+            setting_sources=[],
+            strict_mcp_config=True,
+            include_partial_messages=True,  # streaming: la voz empieza antes de que termine
+            max_turns=1,
+            model=MINIMAX_MODEL,
+            env=executor_env(),  # el entorno aislado de MiniMax: nunca las credenciales de Claude
+            cli_path=find_claude_exe(),
+        )
+        async with asyncio.timeout(TIMEOUT_S):
+            async for msg in query(prompt=_prompt(texto, historial), options=opciones):
+                if isinstance(msg, StreamEvent):
+                    ev = msg.event
+                    if msg.parent_tool_use_id is None and ev.get("type") == "content_block_delta" \
+                            and ev.get("delta", {}).get("type") == "text_delta":
+                        yield ev["delta"]["text"]
+                elif isinstance(msg, ResultMessage) and not msg.is_error:
+                    u = getattr(msg, "usage", None)
+                    if u is not None:  # el medidor del orbe cuenta lo de MiniMax como MiniMax
+                        usage.add("minimax", usage.tokens_de(u))
+    except Exception as exc:  # sin red, clave vencida, límite del plan: que lo atienda el cerebro
+        print(f"[charla] MiniMax no respondió: {type(exc).__name__}: {exc}", flush=True)

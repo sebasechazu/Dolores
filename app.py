@@ -26,14 +26,13 @@ from dolores.project_manager import Project, ProjectError, ProjectRegistry, load
 from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, discard_sessions
 from dolores.turns import TurnAssembler
 
-TURNO_CHAT_MAX = 6  # cuántos turnos de charla local recuerda la sesión (historial corto, en memoria)
+TURNO_CHAT_MAX = 6  # cuántos mensajes de charla recuerda la sesión (historial corto, en memoria)
 
 registry = ProjectRegistry()
 if "dolores" not in registry.all():  # Dolores es un proyecto más: "abrí el proyecto dolores" para mejorarla
     registry.register(selfmod.DOLORES_ROOT, "dolores")
 def _warmup() -> None:
     voice.warmup()  # Whisper (respaldo de MiniMax) antes de la primera frase
-    charla.warmup()  # GGUF local: si no, el primer turno paga los 4 s de carga
 
 
 if not os.getenv("DOLORES_NO_WARMUP"):  # cargado en un hilo: no tiene que frenar el arranque
@@ -56,7 +55,7 @@ def _thread(project: Project) -> ProjectThread:
 
 
 def _historial_charla() -> deque:
-    """Historial corto de la charla local. Vive en la sesión: no se escribe ni sale de memoria."""
+    """Historial corto de la charla. Vive en la sesión: no se escribe ni sale de memoria."""
     st = _state()
     if "charla" not in st:
         st["charla"] = deque(maxlen=TURNO_CHAT_MAX)
@@ -157,27 +156,25 @@ async def _switch_to(new: Project, speak: bool) -> None:
     await say(f"Proyecto {new.project_id} activo.{extra}", speak)
 
 
-async def _responder_local(texto: str, speak: bool) -> bool:
-    """Responde con el modelo local de charla, sin gastar del cerebro. False si no habló nada."""
-    if not charla.available():
-        return False  # sin modelo no se toca el orbe ni se abre un mensaje vacío
+async def _responder_charla(texto: str, speak: bool) -> str:
+    """Responde la charla con una frase fija o con MiniMax, sin gastar del cerebro. "" si no habló nada."""
+    if charla.respuesta_fija(texto) is None and not charla.available():
+        return ""  # sin clave no se toca el orbe ni se abre un mensaje vacío
     await ui_state("thinking")
     reply = cl.Message(content="", author="Dolores")
     speaker = _speaker() if speak else None
-    hablo = False
     crudo = ""
     enviado = ""
     try:
         async for trozo in charla.responder(texto, list(_historial_charla())):
             crudo += trozo
-            # La limpieza va sobre el texto ACUMULADO, no sobre cada pedazo: el modelo local
+            # La limpieza va sobre el texto ACUMULADO, no sobre cada pedazo: el modelo
             # transmite "Hola" / " Cl" / "au" y limpiar el pedazo le borraba el espacio (strip),
             # dejando "HolaClau". speakable nunca toca espacios internos, así que lo ya
             # emitido no cambia y alcanza con mandar la parte nueva.
             limpio = voice.speakable(crudo)
             nuevo = limpio[len(enviado):]
             if nuevo:
-                hablo = True
                 if speaker:
                     speaker.feed(nuevo)  # mismo Speaker del resto: el tope de palabras no se toca
                 await reply.stream_token(nuevo)
@@ -186,7 +183,7 @@ async def _responder_local(texto: str, speak: bool) -> bool:
         await reply.send()
         if speaker:
             await speaker.finish()
-    return hablo
+    return enviado.strip()
 
 
 async def handle(text: str, speak: bool) -> None:
@@ -247,7 +244,7 @@ async def handle(text: str, speak: bool) -> None:
             await ui_state("thinking")
             return await say(await quick.execute(q, project, text), speak)
 
-        # Charla local: si el turno no es trabajo y hay modelo en la máquina, no va al cerebro.
+        # Charla: si el turno no es trabajo, lo contesta MiniMax (o una frase fija) y no va al cerebro.
         # approve/reject nunca entran acá: esos van siempre al cerebro.
         if intent.kind not in ("approve", "reject"):
             explicito = charla.es_charla_explicito(text)
@@ -259,9 +256,9 @@ async def handle(text: str, speak: bool) -> None:
             if "modo_charla" in st:
                 charla_on = st["modo_charla"] is True
             else:
-                charla_on = charla.es_charla(text)
-            if charla_on and charla.available() and await _responder_local(text, speak):
-                _historial_charla().append(("sebas", text))
+                charla_on = charla.es_charla(text) or charla.respuesta_fija(text) is not None
+            if charla_on and (dicho := await _responder_charla(text, speak)):
+                _historial_charla().extend([("sebas", text), ("dolores", dicho)])
                 return
 
         await ui_state("thinking")

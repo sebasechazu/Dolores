@@ -23,6 +23,14 @@ def add(source: str, tokens: int | None) -> None:
         _tokens[source] = _tokens.get(source, 0) + n
 
 
+def tokens_de(u) -> int:
+    """Tokens de entrada + salida de un `usage` del SDK (llega como dict; acepta también un objeto)."""
+    def campo(nombre: str) -> int:
+        valor = u.get(nombre) if isinstance(u, dict) else getattr(u, nombre, 0)
+        return valor if isinstance(valor, int) else 0
+    return campo("input_tokens") + campo("output_tokens")
+
+
 def snapshot() -> dict[str, int]:
     """Copia de los contadores: {'claude': n, 'minimax': n}."""
     with _lock:
