@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T18:28:04Z
+last_sync: 2026-10-03T18:32:55Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -34,6 +34,9 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 - `dolores/project_manager.py` — registro de proyectos, rutas, edición por secciones de agents.md
 - `dolores/voice.py` — VAD, Whisper, TTS en streaming, tope de palabras habladas
 - `dolores/intents.py` — comandos deterministas (cambio de proyecto, sí/no, reiniciar, deshacer)
+- `dolores/quick.py` — comandos rápidos sin IA (git status/log/branch, tests, build, commit)
+- `dolores/turns.py` — arma un turno con los fragmentos de voz de alguien que hace pausas al hablar
+- `dolores/global_memory.py` — memoria global (vive en `memoria/global.md`)
 - `dolores/selfmod.py` — snapshot, aceptar, revertir y deshacer automejoras
 - `prompts/dolores_system.md` — personalidad y reglas de Dolores
 - `public/dolores.js`, `public/dolores.css`, `public/theme.json` — interfaz de voz (orbe)
@@ -84,6 +87,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Orbe, anillo, halo, escenario y links modernizados en dolores.css | Aplicado al reiniciar.
+**C-0001** · ok · Regla que oculta .captions agregada al final de dolores.css | Aplicado al reiniciar.
 Archivos: public/dolores.css
 <!-- DOLORES:END handoff -->

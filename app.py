@@ -20,8 +20,9 @@ import chainlit as cl
 
 from dolores import intents, quick, selfmod, voice
 from dolores.executor import ExecutionReport
-from dolores.project_manager import Project, ProjectError, ProjectRegistry
+from dolores.project_manager import Project, ProjectError, ProjectRegistry, load_last_project, save_last_project
 from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for
+from dolores.turns import TurnAssembler
 
 registry = ProjectRegistry()
 if "dolores" not in registry.all():  # Dolores es un proyecto más: "abrí el proyecto dolores" para mejorarla
@@ -49,6 +50,7 @@ def _activate(project: Project) -> None:
     st = _state()
     previous = st["project"]
     st["project"] = project
+    save_last_project(project.project_id)  # tras un reinicio o F5 vuelve al mismo proyecto
     if previous and previous.project_id != project.project_id:
         st["switched_from"] = previous.project_id
 
@@ -121,6 +123,8 @@ def _mentioned_projects(text: str) -> list[str]:
 async def _restart() -> None:
     """Espera a que termine de sonar la voz y sale con RESTART_CODE: run_dolores.py la relanza."""
     await asyncio.sleep(max(0.0, _state()["clock"].until - time.monotonic()) + 0.5)
+    await ui_state("restarting")  # el navegador cierra el micrófono, muestra el estado y recarga al volver
+    await asyncio.sleep(0.3)  # que el aviso salga antes de cortar el proceso
     os._exit(selfmod.RESTART_CODE)
 
 
@@ -218,20 +222,25 @@ async def handle(text: str, speak: bool) -> None:
 
 @cl.on_chat_start
 async def start() -> None:
+    detector = voice.UtteranceDetector()
     cl.user_session.set("state", {
         "project": None, "threads": {}, "lock": asyncio.Lock(),
-        "detector": voice.UtteranceDetector(), "clock": voice.VoiceClock(), "greeted": False,
+        "detector": detector, "clock": voice.VoiceClock(), "greeted": False,
+        "turn": TurnAssembler(voice.transcribe_pcm, lambda: detector.in_speech, _on_partial, _on_turn),
     })
+    # Orden: DOLORES_ROOT > el último proyecto que eligió el usuario > el repo desde donde arrancó
     project = None
     try:
         if root := os.getenv("DOLORES_ROOT"):
             project = registry.resolve(str(Path(root).resolve()))
+        elif last := load_last_project():
+            project = registry.resolve(last)  # elegido por el usuario: vale incluso si es el repo de Dolores
         else:
             project = registry.detect_from_cwd()
+            if project and selfmod.is_self(project):
+                project = None  # a su propio código solo se entra a pedido: "abrí el proyecto dolores"
     except ProjectError:
         pass
-    if project and selfmod.is_self(project) and not os.getenv("DOLORES_ROOT"):
-        project = None  # a su propio código solo se entra a pedido: "abrí el proyecto dolores"
     if project:
         _activate(project)
     where = f"Proyecto activo: {project.project_id}." if project else "No hay proyecto activo."
@@ -249,12 +258,13 @@ async def on_audio_start() -> bool:
     st = _state()
     st["detector"].reset()
     await ui_state("listening")
-    if not st["greeted"]:
+    if _active():
+        # Un sonido corto en vez de una frase: no tapa al usuario si empieza a hablar enseguida.
+        # No cuenta para el half-duplex: dura menos que lo mínimo que el detector toma como voz.
+        asyncio.create_task(_send_pcm(voice.chime_pcm(), "chime"))
+    elif not st["greeted"]:
         st["greeted"] = True
-        project = _active()
-        asyncio.create_task(say(
-            f"Te escucho. Estamos en {project.project_id}." if project else "Te escucho. ¿Qué proyecto abrimos?"
-        ))
+        asyncio.create_task(say("¿Qué proyecto abrimos?"))
     return True
 
 
@@ -265,15 +275,14 @@ async def on_audio_chunk(chunk: cl.InputAudioChunk) -> None:
         st["detector"].reset()
         return
     for utterance in st["detector"].feed(chunk.data):
-        asyncio.create_task(_process_utterance(utterance))
+        st["turn"].fragment(utterance)  # se transcribe ya; el turno se envía cuando deje de hablar
 
 
-async def _process_utterance(pcm: bytes) -> None:
-    await ui_state("thinking")
-    text = await voice.transcribe_pcm(pcm)
-    print(f"[voz] escuché: {text!r}", flush=True)
-    if not text:
-        return await ui_state("listening")
+async def _on_partial(text: str) -> None:
+    await ui_state("listening", text, who="user")
+
+
+async def _on_turn(text: str) -> None:
     await ui_state("thinking", text, who="user")
     await cl.Message(content=text, author="Vos", type="user_message").send()
     await handle(text, speak=True)

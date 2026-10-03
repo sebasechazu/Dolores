@@ -10,6 +10,7 @@ import io
 import os
 import re
 import time
+import unicodedata
 import uuid
 import wave
 from collections import deque
@@ -28,7 +29,10 @@ TTS_VOICE = os.getenv("DOLORES_VOICE", "es-AR-ElenaNeural")  # respaldo (Edge) s
 STT_ENGINE = os.getenv("DOLORES_STT", "minimax")  # minimax | whisper
 STT_MODEL = os.getenv("DOLORES_STT_MODEL", "small")  # Whisper (respaldo local). Con GPU NVIDIA: large-v3-turbo
 SAMPLE_RATE = int(os.getenv("DOLORES_SAMPLE_RATE", "24000"))  # = [features.audio].sample_rate
-END_SILENCE_MS = int(os.getenv("DOLORES_END_SILENCE_MS", "800"))  # silencio que cierra una frase
+END_SILENCE_MS = int(os.getenv("DOLORES_END_SILENCE_MS", "800"))  # silencio que cierra un fragmento
+# Cuánto esperar a que el usuario siga antes de responder (el turno se arma con varios fragmentos)
+TURN_GRACE_S = float(os.getenv("DOLORES_TURN_GRACE_S", "0.7"))  # el fragmento parece completo
+TURN_GRACE_INCOMPLETE_S = float(os.getenv("DOLORES_TURN_GRACE_INCOMPLETE_S", "2.5"))  # quedó a medias
 ECHO_GUARD_S = 0.5  # margen tras terminar de hablar antes de volver a escuchar
 MAX_SPOKEN_WORDS = int(os.getenv("DOLORES_MAX_WORDS", "40"))  # tope duro de la voz
 
@@ -159,6 +163,46 @@ async def transcribe_pcm(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> str:
     return "" if _HALLUCINATIONS.search(text) else text
 
 
+# Palabras con las que una frase hablada queda colgada: "hay un…", "y…", "como…", "eh…"
+_DANGLING = re.compile(
+    r"(?:\b(?:y|e|o|u|ni|que|de|del|la|el|lo|los|las|un|una|unos|unas|en|con|por|para|a|al|sin|sobre|"
+    r"pero|como|cuando|porque|entonces|tipo|osea|o\s+sea|digamos|este|esta|bueno|hay|es|sea|"
+    r"eh+|em+|mm+|ah+)|[,;:…-])$",
+    re.I,
+)
+
+
+# Solo un saludo o un llamado ("Hola Dolores", "che", "bueno"): la persona está por decir el pedido
+_ONLY_GREETING = re.compile(
+    r"^(?:(?:hola|buen(?:as|os)?(?:\s+(?:dias|tardes|noches))?|che|oye|oi|escucha(?:me)?|mira|bueno|"
+    r"dolores|a\s+ver)[\s,.!¡?¿]*)+$",
+    re.I,
+)
+
+
+def ends_incomplete(text: str) -> bool:
+    """True si lo transcrito parece cortado a mitad de idea (la transcripción le agrega punto igual)."""
+    # La transcripción "corrige" el final colgado: "en el" -> "en él.", "como" -> "¿cómo?"
+    t = unicodedata.normalize("NFD", text.strip())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    if _ONLY_GREETING.match(t.strip()):
+        return True
+    t = t.rstrip(".!?¿¡ ").strip()
+    # "si" condicional (colgado) vs "sí" afirmativo (completo): se mira el original, con tilde
+    if_dangling = re.search(r"\bsi$", text.strip().rstrip(".!?¿¡ "), re.I)
+    return not t or bool(_DANGLING.search(t)) or bool(if_dangling) or text.strip().endswith("...")
+
+
+def chime_pcm(sample_rate: int = SAMPLE_RATE) -> bytes:
+    """Aviso corto y suave de 'te escucho' (dos notas, ~0,25 s) en lugar de una frase hablada."""
+    out = []
+    for freq, dur in ((660.0, 0.11), (990.0, 0.14)):
+        t = np.arange(int(sample_rate * dur)) / sample_rate
+        envelope = np.minimum(1, t / 0.01) * np.exp(-t * 18)  # ataque corto, cola que se apaga
+        out.append(np.sin(2 * np.pi * freq * t) * envelope * 0.25)
+    return (np.concatenate(out) * 32767).astype(np.int16).tobytes()
+
+
 # ------------------------------------------------------------------ salida: TTS en streaming
 
 def speakable(text: str) -> str:
@@ -224,6 +268,25 @@ async def _edge_tts(text: str, sample_rate: int) -> bytes:
 _SENTENCE_END = re.compile(r"(?<=[.!?…:;])\s+|\n+")
 
 
+LONG_SENTENCE_WORDS = 12  # más que esto se corta en comas: la voz arranca antes
+
+
+def _split_long(sentence: str) -> list[str]:
+    """Corta una oración larga en las comas (tramos de 4+ palabras): el TTS tarda según el largo,
+    así que el primer tramo empieza a sonar mientras se genera el resto."""
+    if len(sentence.split()) <= LONG_SENTENCE_WORDS:
+        return [sentence]
+    chunks: list[str] = []
+    for piece in re.split(r"(?<=,)\s+", sentence):
+        if chunks and len(chunks[-1].split()) < 4:
+            chunks[-1] += " " + piece  # no dejar tramos de 1-3 palabras: suenan entrecortados
+        else:
+            chunks.append(piece)
+    if len(chunks) > 1 and len(chunks[-1].split()) < 4:
+        chunks[-2] += " " + chunks.pop()
+    return chunks
+
+
 class Speaker:
     """Recibe texto en streaming y lo habla oración por oración, sin esperar la respuesta completa.
 
@@ -272,7 +335,8 @@ class Speaker:
         if n > self.max_words:  # una sola oración interminable: se recorta
             clean, self.truncated = " ".join(clean.split()[: self.max_words]) + ".", True
         self.words += n
-        self.queue.put_nowait(clean)
+        for chunk in _split_long(clean):
+            self.queue.put_nowait(chunk)
 
     async def _run(self) -> None:
         while (sentence := await self.queue.get()) is not None:

@@ -8,6 +8,8 @@
     thinking: "Pensando…",
     speaking: "Hablando",
     error: "Problema",
+    restarting: "Reiniciando…",
+    back: "Volví · tocá para seguir",
   };
   const MAZE = `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
     <path d="M32 6 A26 26 0 1 1 9.5 19"/><path d="M14 32 A18 18 0 1 0 32 14"/>
@@ -20,6 +22,33 @@
   let afterSpeech = null;      // estado a mostrar cuando termine el audio
   let speechTimer = null;
   let connectTimer = null;
+  let restarting = false;
+
+  // Tras un reinicio la página se recarga sola; al volver se avisa que hay que tocar para seguir
+  // (el navegador exige un gesto del usuario para reabrir el micrófono).
+  let returning = false;
+  try { returning = sessionStorage.getItem("dolores-restarted") === "1"; sessionStorage.removeItem("dolores-restarted"); } catch (_) {}
+  if (returning) state = "back";
+
+  async function waitForServerAndReload() {
+    const started = Date.now();
+    let sawDown = false;
+    while (Date.now() - started < 90000) {
+      await new Promise((r) => setTimeout(r, 1000));
+      let up = false;
+      try { up = (await fetch("/favicon", { cache: "no-store" })).ok; } catch (_) { up = false; }
+      if (!up) { sawDown = true; continue; }
+      if (sawDown || Date.now() - started > 25000) {  // volvió (o el corte fue más rápido que el sondeo)
+        try { sessionStorage.setItem("dolores-restarted", "1"); } catch (_) {}
+        location.reload();
+        return;
+      }
+    }
+    restarting = false;
+    setState("error");
+    const s = document.querySelector("#dolores-stage .status");
+    if (s) s.textContent = "No volví · revisá la consola";
+  }
 
   function build() {
     if (document.getElementById("dolores-stage")) return;
@@ -58,7 +87,12 @@
     stage.querySelector(".status").textContent = LABELS[state] || "";
   }
 
-  function setState(s) { state = s; render(); }
+  function setState(s) {
+    // Recién vuelto de un reinicio: el "idle" del saludo inicial no debe pisar el aviso de regreso
+    if (returning && s === "idle") s = "back";
+    state = s;
+    render();
+  }
 
   function caption(who, text) {
     const el = document.querySelector(who === "user" ? "#dolores-stage .cap-user" : "#dolores-stage .cap-dolores");
@@ -82,6 +116,7 @@
   }
 
   function toggle() {
+    returning = false;
     active = !active;
     pressChainlitMic();
     if (active) {
@@ -97,6 +132,16 @@
     const msg = event.data;
     if (!msg || typeof msg !== "object" || !("dolores" in msg)) return;
     const next = msg.dolores;
+
+    if (restarting) return;  // el servidor se está yendo: ignorar lo que quede en vuelo
+    if (next === "restarting") {
+      restarting = true;
+      clearTimeout(speechTimer);
+      if (active) { active = false; pressChainlitMic(); }  // dejar de escuchar mientras se reinicia
+      setState("restarting");
+      waitForServerAndReload();
+      return;
+    }
 
     if (msg.caption) caption(msg.who, msg.caption);
     if (msg.project !== undefined) {

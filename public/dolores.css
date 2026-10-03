@@ -102,14 +102,23 @@
   color: hsl(var(--muted-foreground)); min-height: 1em;
 }
 
-/* ---------- subtítulos ---------- */
-#dolores-stage .captions { max-width: 680px; width: 100%; text-align: center; min-height: 110px; }
-#dolores-stage .cap-user { font-size: 15px; color: hsl(var(--muted-foreground)); margin-bottom: 10px; }
-#dolores-stage .cap-user:not(:empty)::before { content: "Vos · "; color: hsl(var(--primary) / .8); }
-#dolores-stage .cap-dolores {
-  font-family: 'Cormorant Garamond', serif; font-size: clamp(22px, 4.2vw, 30px);
-  line-height: 1.3; color: hsl(var(--foreground));
-}
+/* ---------- subtítulos: la conversación escrita vive en "Ver historial" ---------- */
+#dolores-stage .captions { display: none !important; }
+
+/* ---------- composición solo-voz: el orbe es el centro de la pantalla ---------- */
+#dolores-stage { gap: 30px; padding-bottom: 96px; }  /* deja aire para el pie */
+#dolores-orb { --size: min(58vw, 44vh, 300px); }
+#dolores-stage .status { font-size: 14px; letter-spacing: .28em; transition: color .4s ease; }
+#dolores-stage[data-state="listening"] .status { color: hsl(var(--primary) / .9); }
+#dolores-stage[data-state="speaking"] .status { color: hsl(var(--foreground) / .85); }
+#dolores-stage .hint { position: absolute; bottom: 70px; left: 0; right: 0; text-align: center; }
+
+/* ---------- reinicio: visible, sin micrófono, y la página se recarga sola al volver ---------- */
+#dolores-stage[data-state="restarting"] #dolores-orb { filter: grayscale(.4) brightness(.8); animation: none; }
+#dolores-stage[data-state="restarting"] #dolores-orb::after { opacity: .8; animation: spin 2.4s linear infinite; }
+#dolores-stage[data-state="restarting"] .status { color: hsl(var(--primary) / .9); }
+#dolores-stage[data-state="back"] #dolores-orb { animation: breathe 2.4s ease-in-out infinite; }  /* lista: invita a tocar */
+#dolores-stage[data-state="back"] .status { color: hsl(var(--primary) / .9); }
 
 /* ---------- botones secundarios ---------- */
 .dolores-link {
@@ -132,6 +141,3 @@
   background: hsl(var(--card)); }
 #dolores-stage.hidden ~ #dolores-back { display: block; }
 #dolores-stage .hint { font-size: 12px; color: hsl(var(--muted-foreground) / .8); }
-
-/* ---------- subtítulos ocultos en el escenario ---------- */
-#dolores-stage .captions { display: none !important; }

@@ -37,7 +37,7 @@ def check(name: str):
 @check("todos los módulos importan")
 def _imports():
     import app  # noqa: F401  (registra handlers de Chainlit, no arranca el servidor)
-    from dolores import executor, global_memory, intents, project_manager, selfmod, strategist, voice  # noqa: F401
+    from dolores import executor, global_memory, intents, project_manager, quick, selfmod, strategist, turns, voice  # noqa: F401
 
 
 @check("aislamiento: no se puede salir de la raíz del proyecto")
@@ -184,6 +184,51 @@ def _voice():
     for s in ["Uno dos tres cuatro.", "Cinco seis siete ocho.", "Nueve diez once doce trece."]:
         sp._enqueue(s)
     assert sp.truncated and sp.words <= 10, (sp.words, sp.truncated)
+
+
+@check("voz: detecta frases colgadas para esperar a que el usuario siga")
+def _dangling():
+    from dolores.voice import chime_pcm, ends_incomplete
+    for cut in ["Hay un, hay un, como un.", "Quiero que arregles el login y", "Abrí el proyecto de", "Eh...",
+                "Necesito, este,", "Cambiá el color del orbe, como",
+                "Quiero hacer una mejora en él.", "En el orbe, ¿cómo?",  # así lo "corrige" la transcripción
+                "Hola Dolores.", "Che, Dolores", "Bueno."]:  # un saludo solo: viene el pedido
+        assert ends_incomplete(cut), cut
+    for whole in ["Arreglá el login.", "¿Pasan los tests?", "Abrí el proyecto dolores.", "Listo, dale.",
+                  "Hola Dolores, arreglá el login.", "Sí.", "Dale."]:
+        assert not ends_incomplete(whole), whole
+    assert 0.2 < len(chime_pcm()) / (24000 * 2) < 0.3  # el aviso es más corto que una voz mínima (0,3 s)
+
+
+@check("turnos: fragmentos con pausas forman un solo pedido; pedidos separados, dos")
+def _turns():
+    import asyncio
+    from dolores.turns import TurnAssembler
+
+    async def scenario(fragments: list[tuple[float, str]]) -> list[str]:
+        turns: list[str] = []
+
+        async def transcribe(pcm: bytes) -> str:
+            await asyncio.sleep(0.15)  # transcripción simulada (sin red)
+            return pcm.decode()
+
+        async def nop(_):
+            pass
+
+        async def on_turn(text):
+            turns.append(text)
+
+        asm = TurnAssembler(transcribe, lambda: False, nop, on_turn, grace=0.2, grace_incomplete=0.6)
+        for gap, text in fragments:
+            await asyncio.sleep(gap)
+            asm.fragment(text.encode())
+        await asyncio.sleep(1.5)
+        return turns
+
+    one = asyncio.run(scenario([(0, "Quiero mejorar el orbe, como"), (0.4, "que sea más grande.")]))
+    assert one == ["Quiero mejorar el orbe, como que sea más grande."], one
+    two = asyncio.run(scenario([(0, "¿Hay cambios?"), (0.8, "Corré los tests.")]))
+    assert two == ["¿Hay cambios?", "Corré los tests."], two
 
 
 @check("voz: el detector separa una frase rodeada de silencio")

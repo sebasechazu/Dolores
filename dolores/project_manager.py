@@ -15,6 +15,7 @@ from pathlib import Path
 
 DOLORES_HOME = Path(os.getenv("DOLORES_HOME", Path.home() / ".dolores"))
 REGISTRY_PATH = DOLORES_HOME / "projects.json"
+STATE_PATH = DOLORES_HOME / "state.json"  # último proyecto activo: sobrevive reinicios y F5
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "agents.md"
 AGENTS_FILENAME = "agents.md"
 
@@ -110,6 +111,18 @@ class ProjectRegistry:
         if not project.agents_path.exists():
             bootstrap_agents_md(project)
         return project
+
+
+def save_last_project(project_id: str) -> None:
+    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    STATE_PATH.write_text(json.dumps({"last_project": project_id}), encoding="utf-8")
+
+
+def load_last_project() -> str | None:
+    try:
+        return json.loads(STATE_PATH.read_text(encoding="utf-8")).get("last_project")
+    except (OSError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------- agents.md I/O

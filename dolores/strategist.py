@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -75,6 +76,7 @@ MEMORY_SCHEMA = {
     "required": ["section", "content"],
 }
 READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]  # Dolores mira el código para planificar; no lo toca
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
 
 
 def find_claude_exe() -> str | None:
@@ -209,24 +211,35 @@ class Brain:
         self.ui = ui
         await client.query(f"{self._project_context()}{text}\n\n{VOICE_REMINDER}")
         spoken: list[str] = []
-        pending: list[str] = []  # texto del mensaje en curso; se decide al cerrarlo
+        pending = ""  # texto aún no hablado del mensaje en curso
+
+        async def release(text: str) -> None:
+            if text.strip():
+                spoken.append(text)
+                await ui.on_text(text)
+
         async for msg in client.receive_response():
             if isinstance(msg, StreamEvent):
                 if msg.parent_tool_use_id is not None:
                     continue
                 ev, kind = msg.event, msg.event.get("type")
                 if kind == "message_start":
-                    pending = []
+                    pending = ""
+                elif kind == "content_block_start" and ev.get("content_block", {}).get("type") == "tool_use":
+                    pending = ""  # lo previo a una herramienta es nota de trabajo: no se habla
                 elif kind == "content_block_delta" and ev.get("delta", {}).get("type") == "text_delta":
-                    pending.append(ev["delta"]["text"])
+                    pending += ev["delta"]["text"]
+                    # Una oración se habla en cuanto empieza la siguiente: la voz arranca mientras se
+                    # genera el resto, y una nota suelta antes de una herramienta nunca llega a salir.
+                    parts = _SENTENCE_SPLIT.split(pending)
+                    if len(parts) > 1 and parts[-1].strip():
+                        done = pending[: len(pending) - len(parts[-1])]
+                        pending = parts[-1]
+                        await release(done)
                 elif kind == "message_delta" and ev.get("delta", {}).get("stop_reason"):
-                    # Texto previo a una herramienta = nota de trabajo: no se habla.
-                    # Solo se dice el mensaje que cierra el turno.
-                    if ev["delta"]["stop_reason"] != "tool_use" and pending:
-                        text = "".join(pending)
-                        spoken.append(text)
-                        await ui.on_text(text)
-                    pending = []
+                    if ev["delta"]["stop_reason"] != "tool_use":
+                        await release(pending)  # cierre del turno: lo que quede se dice
+                    pending = ""
             elif isinstance(msg, RateLimitEvent) and msg.rate_limit_info.status == "rejected":
                 raise BrainError("usage_limit", str(msg.rate_limit_info.resets_at or ""))
             elif isinstance(msg, ResultMessage) and msg.is_error:
