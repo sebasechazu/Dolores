@@ -360,6 +360,18 @@ def _historial():
         shutil.rmtree(tmp, ignore_errors=True)  # el historial real de ningún proyecto se toca
 
 
+@check("charla local: clasifica y degrada sin modelo")
+def _charla():
+    from dolores import charla
+    assert charla.available() is False, "no hay modelo: no puede decir que está"
+    assert charla.es_charla("¿qué onda?") is True
+    assert charla.es_charla("arreglá el error del login") is False
+    assert charla.es_charla("ok") is False, "una sola palabra no alcanza"
+    assert charla.es_charla_explicito("dale, charlame un rato") == "on"
+    assert charla.es_charla_explicito("volvamos al código") == "off"
+    assert charla.es_charla_explicito("arreglá el login") == ""
+
+
 @check("automejora: aprobación obligatoria si toca archivos de seguridad")
 def _selfmod():
     from dolores import selfmod
