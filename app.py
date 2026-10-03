@@ -408,6 +408,8 @@ async def on_audio_start() -> bool:
 @cl.on_audio_chunk
 async def on_audio_chunk(chunk: cl.InputAudioChunk) -> None:
     st = _state()
+    if not st:  # audio de la página vieja que llega antes de que la sesión nueva exista (tras un reinicio)
+        return
     if st["clock"].speaking:  # half-duplex: no transcribir mi propia voz
         st["detector"].reset()
         return
