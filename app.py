@@ -19,6 +19,7 @@ from collections import deque
 from pathlib import Path
 
 import chainlit as cl
+from chainlit import server as cl_server
 
 from dolores import charla, intents, lowpower, quick, selfmod, usage, voice
 from dolores.executor import ExecutionReport
@@ -27,6 +28,17 @@ from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, di
 from dolores.turns import TurnAssembler
 
 TURNO_CHAT_MAX = 6  # cuántos mensajes de charla recuerda la sesión (historial corto, en memoria)
+
+
+@cl_server.app.middleware("http")
+async def _revalidar_public(request, call_next):
+    """Dolores se edita a sí misma: sin esto el navegador reusa su copia vieja de dolores.js y .css
+    tras un reinicio (el servidor no manda Cache-Control) y hace falta un hard refresh a mano."""
+    respuesta = await call_next(request)
+    if request.url.path.startswith("/public/"):
+        respuesta.headers["Cache-Control"] = "no-cache"  # revalida con ETag: barato si no cambió
+    return respuesta
+
 
 registry = ProjectRegistry()
 if "dolores" not in registry.all():  # Dolores es un proyecto más: "abrí el proyecto dolores" para mejorarla
