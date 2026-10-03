@@ -121,6 +121,7 @@ class ProjectThread:
     pending_contract: dict | None = None
     brain: "Brain | None" = None
     switch_request: Project | None = None  # lo ejecuta la app al terminar el turno
+    restart_request: bool = False  # ídem: la app reinicia cuando Dolores termina de hablar
 
 
 def _result(text: str, error: bool = False) -> dict[str, Any]:
@@ -197,7 +198,7 @@ class Brain:
             tools=READ_ONLY_TOOLS,
             allowed_tools=[*READ_ONLY_TOOLS, "mcp__dolores__issue_contract", "mcp__dolores__write_memory",
                            "mcp__dolores__remember", "mcp__dolores__forget", "mcp__dolores__switch_project",
-                           "mcp__dolores__run_check", "mcp__dolores__git_commit"],
+                           "mcp__dolores__run_check", "mcp__dolores__git_commit", "mcp__dolores__restart_self"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MODEL,
             effort=EFFORT,
@@ -304,7 +305,15 @@ class Brain:
         async def git_commit(args: dict) -> dict:
             return _result(await asyncio.to_thread(quick.commit, self.project, str(args.get("message") or "") or None))
 
-        return [remember, forget, switch_project, run_check_tool, git_commit]
+        @tool("restart_self", (
+            "Reinicia a Dolores para aplicar automejoras ya aceptadas. Usalo cuando el usuario pide "
+            "reiniciar o aplicar los cambios, con las palabras que sea. Avisá en una frase y listo."
+        ), {"type": "object", "properties": {}})
+        async def restart_self(args: dict) -> dict:
+            self.thread.restart_request = True
+            return _result("ok: me reinicio al terminar de hablar (unos 15 segundos)")
+
+        return [remember, forget, switch_project, run_check_tool, git_commit, restart_self]
 
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)

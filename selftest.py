@@ -157,6 +157,10 @@ def _intents():
         "cambiá a TypeScript el servicio": ("switch_maybe", None),  # no es un proyecto: la app lo manda al cerebro
         "arreglá el login": ("chat", None),
         "reiniciate": ("restart", ""),
+        "Reiníciate.": ("restart", ""),  # la transcripción pone tildes a su criterio
+        "Dolores, reiniciate por favor": ("restart", ""),
+        "Aplicá los cambios": ("restart", ""),
+        "Deshacé el último cambio.": ("undo", ""),
         "deshacé el último cambio": ("undo", ""),
     }
     for text, (kind, arg) in cases.items():

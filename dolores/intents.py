@@ -6,6 +6,7 @@ La transcripción puede devolver voseo ("abrí"), tuteo ("abre"), infinitivo ("a
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 # Verbos de "ir a un proyecto", en todas las formas que puede devolver la transcripción
@@ -29,7 +30,9 @@ _SWITCH_MAYBE = re.compile(rf"^{_REQUEST}{_GO}\s+(?:a\s+la|a|al|en|el|la)\s+(?P<
 
 _WHERE = re.compile(r"^(?:/where|.*\b(?:en\s+qu[eé]\s+proyecto|d[oó]nde)\s+(?:estoy|estamos)\b.*)$", re.I)
 _LIST = re.compile(r"^(?:/projects|.*\blist[aá](?:me)?\s+(?:los\s+)?proyectos\b.*)$", re.I)
-_RESTART = re.compile(r"^(?:/restart|reinici[aá]te|reinicia(?:r)?(?:te)?|aplic[aá]\s+los\s+cambios)\b", re.I)
+_RESTART = re.compile(
+    r"^(?:/restart|(?:quiero\s+que\s+te\s+)?reinici(?:a(?:te|r(?:te)?)?|es)|reinicio|"
+    r"aplica(?:r)?\s+(?:los\s+)?cambios|recarga(?:te|r)?)\b", re.I)
 _UNDO = re.compile(r"^(?:/undo|deshac[eé]|deshaz|revert[ií]|revierte)\s+(?:el\s+)?[uú]ltimo\s+cambio\b", re.I)
 _YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|hazlo|ejecutalo|ejecútalo|aprobado)\b", re.I)
 _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)
@@ -50,8 +53,17 @@ def _clean_name(arg: str) -> str:
     return arg.strip().strip("\"'")
 
 
+def fold_accents(text: str) -> str:
+    """'Reiníciate' -> 'Reiniciate'. La transcripción pone tildes a su criterio; la ñ se conserva."""
+    text = text.replace("ñ", "\0").replace("Ñ", "\1")
+    text = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+    return text.replace("\0", "ñ").replace("\1", "Ñ")
+
+
 def strip_leading(text: str) -> str:
-    """Quita puntuación de los bordes y vocativos/muletillas iniciales ("Dolores, bueno, ...")."""
+    """Normaliza para reconocer comandos: sin tildes, sin puntuación en los bordes y sin
+    vocativos/muletillas iniciales ("Dolores, bueno, ...")."""
+    text = fold_accents(text)
     return _LEADING.sub("", text.strip().rstrip(".!?¿¡ ").lstrip("¿¡ ")).strip()
 
 

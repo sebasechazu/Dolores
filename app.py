@@ -118,6 +118,12 @@ def _mentioned_projects(text: str) -> list[str]:
     return [pid for pid in registry.all() if f" {pid.replace('-', ' ')} " in spoken]
 
 
+async def _restart() -> None:
+    """Espera a que termine de sonar la voz y sale con RESTART_CODE: run_dolores.py la relanza."""
+    await asyncio.sleep(max(0.0, _state()["clock"].until - time.monotonic()) + 0.5)
+    os._exit(selfmod.RESTART_CODE)
+
+
 async def _switch_to(new: Project, speak: bool) -> None:
     _activate(new)
     pending = _thread(new).pending_contract
@@ -155,8 +161,7 @@ async def handle(text: str, speak: bool) -> None:
 
         if intent.kind == "restart":
             await say("Me reinicio para aplicar los cambios. Vuelvo en unos segundos.", speak)
-            await asyncio.sleep(max(0.0, _state()["clock"].until - time.monotonic()) + 0.5)  # terminar de hablar
-            os._exit(selfmod.RESTART_CODE)  # run_dolores.py me relanza con el código nuevo
+            await _restart()
 
         if intent.kind == "undo":
             try:
@@ -203,6 +208,10 @@ async def handle(text: str, speak: bool) -> None:
         if thread.switch_request:  # Dolores pidió cambiar de proyecto (ya validado contra el registro)
             target, thread.switch_request = thread.switch_request, None
             await _switch_to(target, speak)
+
+        if thread.restart_request:  # Dolores pidió reiniciarse (ya avisó por voz)
+            thread.restart_request = False
+            await _restart()
 
 
 # ------------------------------------------------------------------ ciclo de vida Chainlit
