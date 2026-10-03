@@ -22,7 +22,7 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import charla, chatlog, intents, lowpower, quick, selfmod, usage, voice
+from dolores import charla, chatlog, intents, lowpower, quick, selfmod, usage, voice, voice_id
 from dolores.executor import ExecutionReport
 from dolores.project_manager import Project, ProjectError, ProjectRegistry, load_last_project, save_last_project
 from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, discard_sessions
@@ -417,7 +417,16 @@ async def _on_partial(text: str) -> None:
     await ui_state("listening", text, who="user")
 
 
-async def _on_turn(text: str) -> None:
+async def _on_turn(text: str, pcm: bytes) -> None:
+    if intents.parse(text, pending_approval=False).kind == "enroll_voice":
+        voice_id.enroll_pcm(pcm, voice.SAMPLE_RATE)
+        await say("Listo, ya te reconozco.")
+        return
+    if voice_id.has_profile():  # sin perfil no hay bloqueo: modo arranque
+        score = voice_id.verify_pcm(pcm, voice.SAMPLE_RATE)
+        if score < voice_id.THRESHOLD:
+            print(f"[voz] hablante no reconocido (score={score:.3f})", flush=True)
+            return
     await ui_state("thinking", text, who="user")
     await cl.Message(content=text, author="Vos", type="user_message").send()
     await handle(text, speak=True)

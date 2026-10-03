@@ -4,3 +4,4 @@ faster-whisper
 edge-tts
 requests  # requerido por traceloop (dep. transitiva de chainlit) y no declarado
 pywebview  # ventana nativa de Dolores (dolores_app.py), en vez del navegador
+resemblyzer  # verificación de hablante: solo el perfil enrolado dispara comandos

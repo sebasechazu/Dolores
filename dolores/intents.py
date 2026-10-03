@@ -69,12 +69,15 @@ _LOWPOWER_ON_ANY = re.compile(
 _NEGADO = re.compile(r"\bno\b[^.,;!?]{0,25}\b(?:sal|sac|pas|vuelv|volv|pon|activ|cambi|apag|desactiv|us)\w*", re.I)
 _YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|hazlo|ejecutalo|ejecútalo|aprobado)\b", re.I)
 _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)
+# Enrolar la voz: se mira antes que todo lo demás para que no caiga en "chat".
+_ENROLL = re.compile(
+    r"^(?:graba\s+mi\s+voz|grabame\s+(?:la\s+)?voz|reconoce\s+mi\s+voz|enrola(?:r)?me|soy\s+yo\s+grabame)\b", re.I)
 
 
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | restart | undo | lowpower_on | lowpower_off | approve | reject | chat
+    # | restart | undo | lowpower_on | lowpower_off | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
 
@@ -107,6 +110,8 @@ def parse(text: str, pending_approval: bool) -> Intent:
             return Intent("approve")
         if _NO.match(t):
             return Intent("reject")
+    if _ENROLL.match(t):
+        return Intent("enroll_voice")
     if m := _SWITCH_EXPLICIT.match(t) or _SWITCH_PATH.match(t):
         return Intent("switch", _clean_name(next(g for g in m.groups() if g)))
     if _RESTART.match(t):

@@ -7,21 +7,32 @@ y mientras siga llegando voz o haya fragmentos transcribiéndose, no se responde
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from typing import Awaitable, Callable
 
 from . import voice
 
 
+def _wants_pcm(fn: Callable) -> bool:
+    """El turno se entrega como (texto, pcm); los callbacks de un solo argumento siguen funcionando."""
+    try:
+        return len(inspect.signature(fn).parameters) >= 2
+    except (TypeError, ValueError):
+        return True
+
+
 class TurnAssembler:
     def __init__(self, transcribe: Callable[[bytes], Awaitable[str]], is_speaking: Callable[[], bool],
-                 on_partial: Callable[[str], Awaitable[None]], on_turn: Callable[[str], Awaitable[None]],
+                 on_partial: Callable[[str], Awaitable[None]], on_turn: Callable[[str, bytes], Awaitable[None]],
                  grace: float | None = None, grace_incomplete: float | None = None):
         self.transcribe, self.is_speaking = transcribe, is_speaking
         self.on_partial, self.on_turn = on_partial, on_turn
+        self._on_turn_pcm = _wants_pcm(on_turn)
         self.grace = voice.TURN_GRACE_S if grace is None else grace
         self.grace_incomplete = voice.TURN_GRACE_INCOMPLETE_S if grace_incomplete is None else grace_incomplete
         self.parts: dict[int, str] = {}
+        self.audio: dict[int, bytes] = {}  # PCM crudo de cada fragmento (verificación de hablante)
         self.seq = 0
         self.pending = 0
         self.timer: asyncio.Task | None = None
@@ -38,7 +49,13 @@ class TurnAssembler:
     def text(self) -> str:
         return " ".join(self.parts[k] for k in sorted(self.parts))
 
+    @property
+    def raw(self) -> bytes:
+        """El audio del turno completo, en orden: sirve para verificar quién habló."""
+        return b"".join(self.audio[k] for k in sorted(self.audio))
+
     async def _transcribe(self, seq: int, pcm: bytes) -> None:
+        self.audio[seq] = pcm
         text = ""
         try:
             text = await self.transcribe(pcm)
@@ -72,6 +89,7 @@ class TurnAssembler:
             await asyncio.sleep(0.2)
             waited += 0.2
         text, self.parts, self.timer = self.text, {}, None  # desde acá ya no se cancela
+        raw, self.audio = self.raw, {}  # el audio del turno se lleva antes de limpiar
         print(f"[voz] turno ({time.monotonic() - self.last_end:.1f}s después de que dejó de hablar): {text!r}",
               flush=True)
-        await self.on_turn(text)
+        await self.on_turn(text, raw) if self._on_turn_pcm else await self.on_turn(text)
