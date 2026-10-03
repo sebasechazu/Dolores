@@ -8,6 +8,9 @@
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 28px; padding: 24px 16px;
   background:
+    radial-gradient(ellipse 55% 45% at 18% 12%, hsl(var(--primary) / .10), transparent 60%),
+    radial-gradient(ellipse 50% 42% at 84% 88%, hsl(var(--primary) / .07), transparent 62%),
+    radial-gradient(circle 260px at 50% 50%, hsl(var(--primary) / .05), transparent 70%),
     radial-gradient(ellipse 70% 55% at 50% 42%, hsl(var(--primary) / .07), transparent 65%),
     radial-gradient(ellipse 120% 90% at 50% 110%, hsl(var(--primary) / .05), transparent 70%),
     hsl(var(--background));
@@ -170,6 +173,15 @@
 }
 [data-lowpower="1"] #dolores-orb::before {  /* halo azul */
   background: radial-gradient(circle, hsl(205 95% 60% / .30), transparent 70%);
+}
+[data-lowpower="1"] #dolores-stage {  /* el fondo acompaña el azul del orbe */
+  background:
+    radial-gradient(ellipse 55% 45% at 18% 12%, hsl(205 80% 46% / .10), transparent 60%),
+    radial-gradient(ellipse 50% 42% at 84% 88%, hsl(205 90% 60% / .07), transparent 62%),
+    radial-gradient(circle 260px at 50% 50%, hsl(205 95% 55% / .05), transparent 70%),
+    radial-gradient(ellipse 70% 55% at 50% 42%, hsl(205 80% 46% / .07), transparent 65%),
+    radial-gradient(ellipse 120% 90% at 50% 110%, hsl(205 80% 46% / .05), transparent 70%),
+    hsl(var(--background));
 }
 [data-lowpower="1"][data-state="idle"] #dolores-orb { filter: grayscale(.25) brightness(.85); }
 /* el giro de "ejecutando" rotates 120° y se llevaría el azul: acá gira menos y sigue siendo azul */
