@@ -292,8 +292,11 @@ def _global_memory():
     from dolores import global_memory as gm
     assert gm.remember("preferencias", "Respuestas de una sola frase", ["tienda-online"]) == "guardado"
     assert gm.remember("preferencias", "respuestas de una sola frase.", []) == "ya lo sabía"
+    assert list(gm.SECTIONS)[0] == "dueño" and gm.SECTIONS["dueño"] == "Sobre el dueño"
+    assert gm.remember("dueño", "Se dedica a la programación y prefiere respuestas cortas", []) == "guardado"
+    assert "Se dedica a la programación" in gm.render()
     for bad, projects in [("Usar C:/repos/x para todo", []), ("En tienda-online usamos Zod", ["tienda-online"]),
-                          ("x" * 200, [])]:
+                          ("x" * (gm.MAX_CHARS + 1), [])]:
         try:
             gm.remember("lecciones", bad, projects)
             raise AssertionError(f"aceptó: {bad[:40]}")

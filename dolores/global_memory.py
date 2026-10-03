@@ -23,12 +23,13 @@ if not PATH.exists() and _LEGACY.exists() and not os.getenv("DOLORES_MEMORY"):
     PATH.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(_LEGACY), PATH)
 SECTIONS = {
+    "dueño": "Sobre el dueño",
     "preferencias": "Preferencias del usuario",
     "lecciones": "Lecciones técnicas",
     "ejecutor": "Cómo trabajar con MiniMax",
 }
 MAX_PER_SECTION = 12
-MAX_CHARS = 160
+MAX_CHARS = 200
 _PATHLIKE = re.compile(r"(?:[A-Za-z]:[\\/]|(?:^|\s)[.~]?/[\w.-]+/|\\\\)")
 _lock = threading.Lock()
 
