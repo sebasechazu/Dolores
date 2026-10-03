@@ -22,7 +22,7 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import charla, intents, lowpower, quick, selfmod, usage, voice
+from dolores import charla, chatlog, intents, lowpower, quick, selfmod, usage, voice
 from dolores.executor import ExecutionReport
 from dolores.project_manager import Project, ProjectError, ProjectRegistry, load_last_project, save_last_project
 from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, discard_sessions
@@ -141,6 +141,7 @@ def _ui(reply: cl.Message, speaker: voice.Speaker | None) -> UIHooks:
 async def say(text: str, speak: bool = True) -> None:
     """Respuestas de intents deterministas (no pasan por el LLM)."""
     await cl.Message(content=text, author="Dolores").send()
+    chatlog.log_turn((_active().project_id if _active() else 'sin_proyecto'), 'dolores', text)
     if speak:
         speaker = _speaker()
         speaker.feed(text)
@@ -221,6 +222,8 @@ async def _responder_charla(texto: str, speak: bool) -> str:
         await reply.send()
         if speaker:
             await speaker.finish()
+    if enviado.strip():
+        chatlog.log_turn((_active().project_id if _active() else 'sin_proyecto'), 'dolores', enviado.strip())
     return enviado.strip()
 
 
@@ -228,6 +231,7 @@ async def handle(text: str, speak: bool) -> None:
     async with _state()["lock"]:  # voz y texto no se pisan
         project = _active()
         thread = _thread(project) if project else None
+        chatlog.log_turn(project.project_id if project else 'sin_proyecto', 'sebas', text)
         intent = intents.parse(text, pending_approval=bool(thread and thread.pending_contract))
         print(f"[intent] {intent.kind} {intent.arg!r} <- {text!r}", flush=True)
 
@@ -321,6 +325,8 @@ async def handle(text: str, speak: bool) -> None:
             await reply.send()
             if speaker:
                 await speaker.finish()
+            if reply.content:
+                chatlog.log_turn(project.project_id, 'dolores', reply.content)
 
         if thread.switch_request:  # Dolores pidió cambiar de proyecto (ya validado contra el registro)
             target, thread.switch_request = thread.switch_request, None

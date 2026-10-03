@@ -4,3 +4,4 @@ __pycache__/
 .files/
 .chainlit/translations/*
 !.chainlit/translations/es.json
+logs/
