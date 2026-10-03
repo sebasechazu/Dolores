@@ -53,6 +53,20 @@ _LOWPOWER_ON = re.compile(
     r"(?:de\s+)?(?:bajo\s+consumo|consumo\s+bajo|ahorro)"
     r"|(?:us[aá]|usa|usar|usemos)\s+(?:a\s+)?minimax"
     r"|ahorr[ao]\w*)\b", re.I)
+# El modo se pide hablando, con relleno antes o después ("dale sí sí, dolores... pasa al modo normal"):
+# estas dos buscan la orden en cualquier parte de la frase. Una negación en la misma cláusula
+# ("no quiero que salgas del bajo consumo") la anula; las comas y los puntos cortan la cláusula.
+_LOWPOWER_OFF_ANY = re.compile(
+    r"\b(?:pas\w*|vuelv\w*|volv\w*|regres\w*|pon\w*|cambi\w*|vamos)\s+(?:a(?:l)?\s+)?(?:el\s+)?modo\s+"
+    r"(?:de\s+)?(?:consumo\s+)?normal\b"
+    r"|\b(?:sal\w*|sac\w*|desactiv\w*|quit\w*|apag\w*)\s+(?:d[eé]l?\s+)?(?:el\s+|la\s+)?(?:modo\s+)?"
+    r"(?:de\s+)?bajo\s+consumo\b"
+    r"|\bus\w*\s+(?:a\s+)?claude\b", re.I)
+_LOWPOWER_ON_ANY = re.compile(
+    r"\b(?:activ\w*|encend\w*|prend\w*|pon\w*|pas\w*|cambi\w*|vamos)\s+(?:a(?:l)?\s+)?(?:el\s+|la\s+)?"
+    r"(?:(?:modo\s+)?(?:de\s+)?(?:bajo\s+consumo|consumo\s+bajo)|modo\s+(?:de\s+)?ahorro)\b"
+    r"|\bus\w*\s+(?:a\s+)?minimax\b", re.I)
+_NEGADO = re.compile(r"\bno\b[^.,;!?]{0,25}\b(?:sal|sac|pas|vuelv|volv|pon|activ|cambi|apag|desactiv|us)\w*", re.I)
 _YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|hazlo|ejecutalo|ejecútalo|aprobado)\b", re.I)
 _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)
 
@@ -103,6 +117,11 @@ def parse(text: str, pending_approval: bool) -> Intent:
         return Intent("lowpower_off")
     if _LOWPOWER_ON.match(t):
         return Intent("lowpower_on")
+    if not _NEGADO.search(t):  # la orden en cualquier parte de la frase (relleno antes o después)
+        if _LOWPOWER_OFF_ANY.search(t):
+            return Intent("lowpower_off")
+        if _LOWPOWER_ON_ANY.search(t):
+            return Intent("lowpower_on")
     if _WHERE.match(t):
         return Intent("where")
     if _LIST.match(t):
