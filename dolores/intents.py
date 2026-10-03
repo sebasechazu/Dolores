@@ -21,7 +21,8 @@ _GO = (
 )
 # "Dolores, ...", "bueno, ...", "quiero que te ...", "podés ..." al principio de la frase
 _LEADING = re.compile(
-    r"^(?:(?:dolores|bueno|ok(?:ey)?|eh+|ah+|mm+|che|a\s+ver|por\s+favor|porfa)[\s,]+)+", re.I)
+    r"^(?:(?:dolores|hola|holis|hey|buenas(?:\s+(?:tardes|noches))?|buen\s+dia|buenos\s+dias|"
+    r"bueno|ok(?:ey)?|eh+|ah+|mm+|che|a\s+ver|por\s+favor|porfa)[\s,]+)+", re.I)
 _REQUEST = r"(?:(?:quiero|necesito)\s+que\s+|pod[eé]s\s+|puedes\s+|vas\s+a\s+)?(?:te\s+)?"
 
 _SWITCH_EXPLICIT = re.compile(rf"^(?:/project\s+(?P<a>.+)|{_REQUEST}{_GO}\b.*?\bproyecto\s+(?P<b>.+))$", re.I)
