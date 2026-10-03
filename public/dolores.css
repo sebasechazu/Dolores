@@ -132,3 +132,6 @@
   background: hsl(var(--card)); }
 #dolores-stage.hidden ~ #dolores-back { display: block; }
 #dolores-stage .hint { font-size: 12px; color: hsl(var(--muted-foreground) / .8); }
+
+/* ---------- subtítulos ocultos en el escenario ---------- */
+#dolores-stage .captions { display: none !important; }
