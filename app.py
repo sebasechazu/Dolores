@@ -102,12 +102,12 @@ def _ui(reply: cl.Message, speaker: voice.Speaker | None) -> UIHooks:
 
 
     async def on_contract(contract: dict) -> None:
-        risk = "⚠️ requiere aprobación" if contract["risk"] == "high" else "→ MiniMax"
+        risk = "⚠️ requiere aprobación" if contract["risk"] == "high" else "→ Ejecutor"
         async with cl.Step(name=f"Contrato {contract['contract_id']} {risk}", type="tool") as step:
             step.input = contract
             step.output = contract["objective"]
         if contract["risk"] != "high":
-            await ui_state("executing", "MiniMax trabajando")
+            await ui_state("executing", "Ejecutor trabajando")
 
     async def on_report(report: ExecutionReport) -> None:
         fail = report.first_failure
