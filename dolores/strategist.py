@@ -29,8 +29,8 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import global_memory, quick, selfmod, usage
-from .executor import ExecutionReport, _tail, execute_contract, run_check
+from . import global_memory, lowpower, quick, selfmod, usage
+from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
 from .project_manager import Project, ProjectError, ProjectRegistry, append_error, read_agents_md, write_section
 
 MODEL = os.getenv("DOLORES_MODEL", "sonnet")  # alias de Claude Code: la última Sonnet de tu plan
@@ -191,6 +191,9 @@ class Brain:
     def _options(self) -> ClaudeAgentOptions:
         server = create_sdk_mcp_server(
             "dolores", tools=[self._contract_tool(), self._memory_tool(), *self._global_memory_tools()])
+        # Modo bajo consumo: el mismo Claude Code, pero apuntando a la API de MiniMax con el entorno
+        # aislado del ejecutor (nunca las credenciales de la suscripción Pro).
+        low = lowpower.is_on()
         return ClaudeAgentOptions(
             system_prompt=SYSTEM_PROMPT,
             cwd=str(self.project.root),
@@ -202,7 +205,8 @@ class Brain:
                            "mcp__dolores__remember", "mcp__dolores__forget", "mcp__dolores__switch_project",
                            "mcp__dolores__run_check", "mcp__dolores__git_commit", "mcp__dolores__restart_self"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
-            model=MODEL,
+            model=MINIMAX_MODEL if low else MODEL,
+            env=executor_env() if low else {},
             effort=EFFORT,
             cli_path=find_claude_exe(),
         )
@@ -244,8 +248,9 @@ class Brain:
                 raise BrainError("usage_limit", str(msg.rate_limit_info.resets_at or ""))
             elif isinstance(msg, ResultMessage) and not msg.is_error:
                 u = getattr(msg, "usage", None)  # tokens de esta respuesta: alimenta el medidor del orbe
-                if u is not None:
-                    usage.add("claude", getattr(u, "input_tokens", 0) + getattr(u, "output_tokens", 0))
+                if u is not None:  # en bajo consumo el cerebro es MiniMax: el medidor no miente
+                    source = "minimax" if lowpower.is_on() else "claude"
+                    usage.add(source, getattr(u, "input_tokens", 0) + getattr(u, "output_tokens", 0))
             elif isinstance(msg, ResultMessage) and msg.is_error:
                 raise _classify(RuntimeError(msg.result or ", ".join(map(str, msg.errors or [])) or msg.subtype))
         return "".join(spoken)
@@ -412,3 +417,15 @@ def brain_for(project: Project, thread: ProjectThread) -> Brain:
     if thread.brain is None:
         thread.brain = Brain(project, thread)
     return thread.brain
+
+
+async def discard_sessions(threads: dict[str, ProjectThread]) -> None:
+    """Cierra y descarta las sesiones vivas: la próxima consulta abre una con el modo vigente.
+
+    La sesión de Claude Code guarda el modelo con el que arrancó; sin esto, cambiar de modo a
+    mitad de conversación seguiría pensando con el anterior.
+    """
+    for thread in list(threads.values()):
+        brain, thread.brain = thread.brain, None
+        if brain:
+            await brain.close()

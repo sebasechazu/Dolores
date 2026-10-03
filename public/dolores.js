@@ -18,6 +18,7 @@
     <circle cx="32" cy="32" r="2.5" fill="currentColor" stroke="none"/></svg>`;
 
   let state = "idle";
+  let lowpower = false;        // MiniMax piensa en vez de Claude: el orbe se ve azul
   let active = false;          // conversación de voz abierta
   let speakingUntil = 0;
   let afterSpeech = null;      // estado a mostrar cuando termine el audio
@@ -30,6 +31,8 @@
   let returning = false;
   try { returning = sessionStorage.getItem("dolores-restarted") === "1"; sessionStorage.removeItem("dolores-restarted"); } catch (_) {}
   if (returning) state = "back";
+  // El modo se repinta al recibirlo del servidor; el último conocido evita el parpadeo al recargar
+  try { lowpower = sessionStorage.getItem("dolores-lowpower") === "1"; } catch (_) {}
 
   async function waitForServerAndReload() {
     const started = Date.now();
@@ -88,6 +91,7 @@
     const stage = document.getElementById("dolores-stage");
     if (!stage) return;
     stage.dataset.state = state;
+    stage.dataset.lowpower = lowpower ? "1" : "0";  // public/dolores.css tiñe el orbe con esto
     stage.querySelector(".status").textContent = LABELS[state] || "";
   }
 
@@ -163,6 +167,11 @@
 
     if (msg.caption) caption(msg.who, msg.caption);
     if (msg.usage !== undefined) renderUsage(msg.usage);
+    if (msg.lowpower !== undefined) {
+      lowpower = !!msg.lowpower;
+      try { sessionStorage.setItem("dolores-lowpower", lowpower ? "1" : "0"); } catch (_) {}
+      render();
+    }
     if (msg.project !== undefined) {
       const p = document.querySelector("#dolores-stage .project");
       if (p) p.textContent = msg.project || "";

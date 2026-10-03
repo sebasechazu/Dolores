@@ -15,6 +15,7 @@ from pathlib import Path
 
 os.environ["DOLORES_HOME"] = tempfile.mkdtemp(prefix="dolores-selftest-")  # nunca tocar el registro real
 os.environ["DOLORES_MEMORY"] = os.path.join(os.environ["DOLORES_HOME"], "global.md")  # ni la memoria real
+os.environ["DOLORES_LOWPOWER"] = os.path.join(os.environ["DOLORES_HOME"], "lowpower.flag")  # ni el flag real
 os.environ["DOLORES_NO_WARMUP"] = "1"  # importar app.py no debe cargar Whisper
 
 FAILURES: list[str] = []
@@ -162,6 +163,14 @@ def _intents():
         "Aplicá los cambios": ("restart", ""),
         "Deshacé el último cambio.": ("undo", ""),
         "deshacé el último cambio": ("undo", ""),
+        "modo bajo consumo": ("lowpower_on", ""),
+        "Activá el bajo consumo": ("lowpower_on", ""),
+        "Dolores, poné modo bajo consumo": ("lowpower_on", ""),
+        "consumo bajo": ("lowpower_on", ""),
+        "ahorra": ("lowpower_on", ""),
+        "modo normal": ("lowpower_off", ""),
+        "Desactivá bajo consumo": ("lowpower_off", ""),
+        "salí del bajo consumo": ("lowpower_off", ""),
     }
     for text, (kind, arg) in cases.items():
         got = parse(text, pending_approval=False)
@@ -170,6 +179,31 @@ def _intents():
             assert got.arg == arg, f"{text!r} -> {got}"
     assert parse("Sí, dale", pending_approval=True).kind == "approve"
     assert parse("sí, arreglá el login", pending_approval=False).kind == "chat"
+
+
+@check("modo bajo consumo: alterna el flag y no debilita el entorno de MiniMax")
+def _lowpower():
+    from dolores import executor, lowpower
+    try:
+        assert not lowpower.is_on(), "arranca apagado"
+        assert lowpower.set(True) and lowpower.is_on(), "no se encendió"
+        assert not lowpower.set(False) and not lowpower.is_on(), "no se apagó"
+        # Con el modo activo el cerebro piensa con MiniMax: mismo aislamiento que el ejecutor
+        saved = dict(os.environ)
+        try:
+            os.environ.update({"MINIMAX_API_KEY": "sk-cp-test", "ANTHROPIC_API_KEY": "sk-ant-secreto",
+                               "CLAUDE_CONFIG_DIR": str(Path.home() / ".claude")})
+            lowpower.set(True)
+            env = executor.executor_env()
+            assert env["ANTHROPIC_AUTH_TOKEN"] == "sk-cp-test"
+            assert env["ANTHROPIC_BASE_URL"].startswith("https://api.minimax.io")
+            assert "ANTHROPIC_API_KEY" not in env, "la clave de Anthropic llegaría a MiniMax"
+            assert env["CLAUDE_CONFIG_DIR"] != str(Path.home() / ".claude"), "config del usuario no aislada"
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+    finally:
+        lowpower.set(False)  # el autotest no deja a Dolores en bajo consumo
 
 
 @check("voz: tope de palabras y limpieza de lo que no se pronuncia")

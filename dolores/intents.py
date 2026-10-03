@@ -34,6 +34,18 @@ _RESTART = re.compile(
     r"^(?:/restart|(?:quiero\s+que\s+te\s+)?reinici(?:a(?:te|r(?:te)?)?|es)|reinicio|"
     r"aplica(?:r)?\s+(?:los\s+)?cambios|recarga(?:te|r)?)\b", re.I)
 _UNDO = re.compile(r"^(?:/undo|deshac[eé]|deshaz|revert[ií]|revierte)\s+(?:el\s+)?[uú]ltimo\s+cambio\b", re.I)
+# Modo bajo consumo: el cerebro pasa de Claude a MiniMax. Verbos en todas las formas (fold_accents).
+_LOWPOWER_OFF = re.compile(
+    r"^(?:/normal|modo\s+(?:de\s+)?(?:consumo\s+)?normal"
+    r"|(?:desactiv[aá]|desactiva|desactivar|desactives|quitale|quitar|sac[aá]|saca|sacar|salis|"
+    r"sal[ií]|sali|salir)\s+(?:de[l]?\s+|el\s+|la\s+|los\s+)?(?:modo\s+)?(?:de\s+)?bajo\s+consumo)\b", re.I)
+_LOWPOWER_ON = re.compile(
+    r"^(?:/lowpower"
+    r"|(?:modo\s+)?(?:de\s+)?bajo\s+consumo"
+    r"|consumo\s+bajo|modo\s+de\s+ahorro"
+    r"|(?:activ[aá]|activa|activar|actives|encend[eé]|encender|prend[eé]|prender|"
+    r"pon[eé]|poner|poné)\s+(?:de[l]?\s+|el\s+|la\s+)?(?:modo\s+)?(?:de\s+)?bajo\s+consumo"
+    r"|ahorr[ao]\w*)\b", re.I)
 _YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|hazlo|ejecutalo|ejecútalo|aprobado)\b", re.I)
 _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)
 
@@ -41,7 +53,7 @@ _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | restart | undo | approve | reject | chat
+    # | restart | undo | lowpower_on | lowpower_off | approve | reject | chat
     kind: str
     arg: str = ""
 
@@ -80,6 +92,10 @@ def parse(text: str, pending_approval: bool) -> Intent:
         return Intent("restart")
     if _UNDO.match(t):
         return Intent("undo")
+    if _LOWPOWER_OFF.match(t):
+        return Intent("lowpower_off")
+    if _LOWPOWER_ON.match(t):
+        return Intent("lowpower_on")
     if _WHERE.match(t):
         return Intent("where")
     if _LIST.match(t):

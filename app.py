@@ -18,10 +18,10 @@ from pathlib import Path
 
 import chainlit as cl
 
-from dolores import intents, quick, selfmod, usage, voice
+from dolores import intents, lowpower, quick, selfmod, usage, voice
 from dolores.executor import ExecutionReport
 from dolores.project_manager import Project, ProjectError, ProjectRegistry, load_last_project, save_last_project
-from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for
+from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, discard_sessions
 from dolores.turns import TurnAssembler
 
 registry = ProjectRegistry()
@@ -60,9 +60,10 @@ def _activate(project: Project) -> None:
 async def ui_state(state: str, caption: str | None = None, who: str = "dolores", ms: int = 0) -> None:
     """Estado para el orbe del navegador (public/dolores.js): idle | listening | thinking | speaking | error."""
     project = _active()
+    _state()["orb"] = state  # para poder reenviar el estado actual (ej.: al cambiar de modo)
     await cl.send_window_message({"dolores": state, "caption": caption, "who": who, "ms": ms,
                                   "project": project.project_id if project else "sin proyecto",
-                                  "usage": usage.snapshot()})
+                                  "usage": usage.snapshot(), "lowpower": lowpower.is_on()})
 
 
 async def _send_pcm(pcm: bytes, track: str) -> None:
@@ -178,6 +179,12 @@ async def handle(text: str, speak: bool) -> None:
                 return await say(str(e), speak)
             return await say(f"Deshice: {undone[:80]}. Decime reiniciate para aplicarlo.", speak)
 
+        if intent.kind in ("lowpower_on", "lowpower_off"):
+            on = lowpower.set(intent.kind == "lowpower_on")
+            await discard_sessions(_state()["threads"])  # el próximo turno ya abre sesión con el modo nuevo
+            await ui_state(_state().get("orb") or "idle")  # el orbe se pinta con el modo, sin cortar la voz
+            return await say("Modo bajo consumo activado." if on else "Modo normal.", speak)
+
         if not project:
             # Sin proyecto el cerebro no puede actuar: si la frase nombra UN proyecto registrado, entrar ahí
             mentioned = _mentioned_projects(text)
@@ -229,7 +236,7 @@ async def start() -> None:
     detector = voice.UtteranceDetector()
     cl.user_session.set("state", {
         "project": None, "threads": {}, "lock": asyncio.Lock(),
-        "detector": detector, "clock": voice.VoiceClock(), "greeted": False,
+        "detector": detector, "clock": voice.VoiceClock(), "greeted": False, "orb": "idle",
         "turn": TurnAssembler(voice.transcribe_pcm, lambda: detector.in_speech, _on_partial, _on_turn),
     })
     # Orden: DOLORES_ROOT > el último proyecto que eligió el usuario > el repo desde donde arrancó

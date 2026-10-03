@@ -158,6 +158,24 @@
 #dolores-stage .project { top: 28px; font-size: 14px; }
 #dolores-orb { --size: min(70vw, 48vh, 420px); }
 
+/* ---------- modo bajo consumo: MiniMax piensa; el orbe se ve azul, sin romper la animación ---------- */
+[data-lowpower="1"] { --primary: 205 80% 46%; --ring: 205 80% 46%; }
+[data-lowpower="1"] #dolores-orb {
+  box-shadow:
+    inset 0 1px 1px hsl(205 90% 70% / .38),
+    inset 0 -12px 28px hsl(205 90% 60% / .20),
+    inset 0 0 44px hsl(205 90% 55% / .16),
+    0 0 0 1px hsl(205 90% 60% / .30),
+    0 18px 60px hsl(205 90% 50% / .28);
+}
+[data-lowpower="1"] #dolores-orb::before {  /* halo azul */
+  background: radial-gradient(circle, hsl(205 95% 60% / .30), transparent 70%);
+}
+[data-lowpower="1"][data-state="idle"] #dolores-orb { filter: grayscale(.25) brightness(.85); }
+/* el giro de "ejecutando" rotates 120° y se llevaría el azul: acá gira menos y sigue siendo azul */
+[data-lowpower="1"][data-state="executing"] #dolores-orb { animation: lowpower-hue 1.2s linear infinite; }
+@keyframes lowpower-hue { to { filter: hue-rotate(35deg) saturate(1.2); } }
+
 /* ---------- medidores de uso local: discretos, arriba del pie ---------- */
 #dolores-stage .meters {
   position: absolute; top: 60px; left: 0; right: 0;
