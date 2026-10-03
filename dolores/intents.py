@@ -48,6 +48,9 @@ _LOWPOWER_ON = re.compile(
     r"|consumo\s+bajo|modo\s+de\s+ahorro"
     r"|(?:activ[aá]|activa|activar|actives|encend[eé]|encender|prend[eé]|prender|"
     r"pon[eé]|poner|poné)\s+(?:de[l]?\s+|el\s+|la\s+)?(?:modo\s+)?(?:de\s+)?bajo\s+consumo"
+    r"|(?:pas[aá]|pasa|pasar|pasemos|cambi[aá]|cambia|cambiar|vamos)\s+(?:a(?:l)?\s+)?(?:el\s+)?modo\s+"
+    r"(?:de\s+)?(?:bajo\s+consumo|consumo\s+bajo|ahorro)"
+    r"|(?:us[aá]|usa|usar|usemos)\s+(?:a\s+)?minimax"
     r"|ahorr[ao]\w*)\b", re.I)
 _YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|hazlo|ejecutalo|ejecútalo|aprobado)\b", re.I)
 _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)
