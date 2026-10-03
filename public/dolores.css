@@ -18,7 +18,7 @@
 
 #dolores-stage .title {
   position: absolute; top: 22px; left: 0; right: 0; text-align: center;
-  font-family: 'Cormorant Garamond', serif; font-size: 22px; letter-spacing: .3em;
+  font-family: 'Cormorant Garamond', serif; font-size: 22px; letter-spacing: .32em;
   text-transform: uppercase; color: hsl(var(--muted-foreground));
 }
 #dolores-stage .project {
