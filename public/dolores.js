@@ -68,12 +68,18 @@
         <div class="cap-dolores"></div>
       </div>
       <div class="hint">Espacio también inicia o detiene</div>
-      <div class="meters" aria-label="Uso local de la sesión">
-        <span class="meter meter-claude">Claude 0k</span>
-        <span class="meter meter-minimax">MiniMax 0k</span>
-      </div>
       <button class="dolores-link history-btn">Ver historial</button>`;
     document.body.appendChild(stage);
+
+    // Los medidores de uso viven fuera del stage: solo se ven con el historial abierto.
+    const meters = document.createElement("div");
+    meters.id = "dolores-meters";
+    meters.className = "meters";
+    meters.setAttribute("aria-label", "Uso local de la sesión");
+    meters.innerHTML = `
+      <span class="meter meter-claude">Claude 0k</span>
+      <span class="meter meter-minimax">MiniMax 0k</span>`;
+    document.body.appendChild(meters);
 
     const back = document.createElement("button");
     back.id = "dolores-back";
@@ -84,6 +90,8 @@
     stage.querySelector("#dolores-orb").addEventListener("click", toggle);
     stage.querySelector(".history-btn").addEventListener("click", () => stage.classList.add("hidden"));
     back.addEventListener("click", () => stage.classList.remove("hidden"));
+    // Por si la visibilidad del stage cambia por otra vía (no solo por los botones).
+    new MutationObserver(syncMeters).observe(stage, { attributes: true, attributeFilter: ["class"] });
     render();
   }
 
@@ -108,10 +116,18 @@
     return v >= 1000 ? `${Math.round(v / 1000)}k` : `${v}`;
   }
 
+  // Los medidores se muestran solo mientras el historial está abierto (stage oculto).
+  function syncMeters() {
+    const stage = document.getElementById("dolores-stage");
+    const meters = document.getElementById("dolores-meters");
+    if (!meters || !stage) return;
+    meters.classList.toggle("visible", stage.classList.contains("hidden"));
+  }
+
   function renderUsage(u) {
     if (!u || typeof u !== "object") return;
-    const c = document.querySelector("#dolores-stage .meter-claude");
-    const m = document.querySelector("#dolores-stage .meter-minimax");
+    const c = document.querySelector("#dolores-meters .meter-claude");
+    const m = document.querySelector("#dolores-meters .meter-minimax");
     if (c) c.textContent = `Claude ${k(u.claude)}`;
     if (m) m.textContent = `MiniMax ${k(u.minimax)}`;
   }

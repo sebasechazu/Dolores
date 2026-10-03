@@ -176,12 +176,13 @@
 [data-lowpower="1"][data-state="executing"] #dolores-orb { animation: lowpower-hue 1.2s linear infinite; }
 @keyframes lowpower-hue { to { filter: hue-rotate(35deg) saturate(1.2); } }
 
-/* ---------- medidores de uso local: discretos, arriba del pie ---------- */
-#dolores-stage .meters {
-  position: absolute; top: 60px; left: 0; right: 0;
-  display: flex; gap: 18px; justify-content: center; pointer-events: none;
+/* ---------- medidores de uso local: discretos, arriba del pie; solo con el historial abierto ---------- */
+#dolores-meters {
+  position: fixed; top: 60px; left: 0; right: 0; z-index: 41;
+  display: none; gap: 18px; justify-content: center; pointer-events: none;
 }
-#dolores-stage .meter {
+#dolores-meters.visible { display: flex; }
+#dolores-meters .meter {
   font-size: 11px; letter-spacing: .1em; text-transform: uppercase;
   color: hsl(var(--muted-foreground) / .55); font-variant-numeric: tabular-nums;
 }
