@@ -39,11 +39,17 @@ class TurnAssembler:
         return " ".join(self.parts[k] for k in sorted(self.parts))
 
     async def _transcribe(self, seq: int, pcm: bytes) -> None:
+        text = ""
         try:
             text = await self.transcribe(pcm)
+        except Exception as exc:
+            # Un fragmento que no se pudo transcribir se descarta, pero el turno se reprograma igual:
+            # si no, el reloj queda sin armar y lo que dijo la persona se pierde en silencio.
+            print(f"[voz] fragmento {seq}: no se pudo transcribir ({exc})", flush=True)
+        else:
+            print(f"[voz] fragmento {seq}: {text!r}", flush=True)
         finally:
             self.pending -= 1
-        print(f"[voz] fragmento {seq}: {text!r}", flush=True)
         if text:
             self.parts[seq] = text
             await self.on_partial(self.text)

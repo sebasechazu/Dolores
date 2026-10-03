@@ -205,12 +205,15 @@ def _turns():
     import asyncio
     from dolores.turns import TurnAssembler
 
-    async def scenario(fragments: list[tuple[float, str]]) -> list[str]:
+    async def scenario(fragments: list[tuple[float, str]], fail: frozenset[str] = frozenset()) -> list[str]:
         turns: list[str] = []
 
         async def transcribe(pcm: bytes) -> str:
             await asyncio.sleep(0.15)  # transcripción simulada (sin red)
-            return pcm.decode()
+            text = pcm.decode()
+            if text in fail:
+                raise RuntimeError("sin conexión con el servicio de voz")
+            return text
 
         async def nop(_):
             pass
@@ -229,6 +232,12 @@ def _turns():
     assert one == ["Quiero mejorar el orbe, como que sea más grande."], one
     two = asyncio.run(scenario([(0, "¿Hay cambios?"), (0.8, "Corré los tests.")]))
     assert two == ["¿Hay cambios?", "Corré los tests."], two
+    # Un fragmento que no se pudo transcribir se descarta, pero el turno igual sale: no puede quedar
+    # esperando una respuesta que ya no va a llegar.
+    partial = asyncio.run(scenario([(0, "abrí el proyecto"), (0.4, "dolores")], fail=frozenset({"abrí el proyecto"})))
+    assert partial == ["dolores"], partial
+    none = asyncio.run(scenario([(0, "abrí el proyecto")], fail=frozenset({"abrí el proyecto"})))
+    assert none == [], none  # si no queda nada que decir, no se responde tampoco
 
 
 @check("voz: el detector separa una frase rodeada de silencio")
