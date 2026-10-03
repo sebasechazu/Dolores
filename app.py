@@ -14,6 +14,7 @@ import os
 import re
 import threading
 import time
+import traceback
 from collections import deque
 from pathlib import Path
 
@@ -261,6 +262,7 @@ async def handle(text: str, speak: bool) -> None:
                     text = f'<project_switched from="{switched}"/>\n{text}'
                 await brain.handle_user(text, ui)
         except Exception as e:  # sin login, límite del plan, etc.: avisar en vez de quedar mudos
+            _log_error(e)
             await reply.stream_token(f"Perdí la conexión con mi cerebro: {type(e).__name__}: {e}")
             await ui_state("error", _explain(e))
             if speaker:
@@ -355,6 +357,21 @@ async def _on_turn(text: str) -> None:
 async def on_audio_end() -> None:
     _state()["detector"].reset()
     await ui_state("idle")
+
+
+ERROR_LOG = Path.home() / ".dolores" / "errores.log"
+
+
+def _log_error(e: Exception) -> None:
+    """Dejar el traceback en ~/.dolores/errores.log: la terminal se pierde al hacer scroll."""
+    try:
+        ERROR_LOG.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with ERROR_LOG.open("a", encoding="utf-8") as fh:
+            fh.write(f"\n===== {stamp} · {type(e).__name__}: {e} =====\n")
+            fh.write(traceback.format_exc())
+    except OSError:  # loguear un error nunca puede romper el chat
+        pass
 
 
 def _explain(e: Exception) -> str:
