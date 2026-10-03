@@ -377,11 +377,13 @@ async def on_audio_start() -> bool:
     st = _state()
     st["detector"].reset()
     await ui_state("listening")
+    print("[voz] micrófono abierto", flush=True)
     if aviso := st.pop("volvi", None):  # recién reiniciada: el aviso va en voz alta, no el sonido ni la pregunta
         st["greeted"] = True
         asyncio.create_task(say(aviso))
     elif not st.get("saludada"):  # primera vez que abre el micrófono en esta sesión: bienvenida hablada
         st["saludada"] = st["greeted"] = True
+        print("[voz] bienvenida hablada", flush=True)
         project = _active()
         asyncio.create_task(say(f"Hola, Sebastián. Estoy lista. Proyecto activo: {project.project_id}." if project
                                 else "Hola, Sebastián. ¿Qué proyecto abrimos?"))
