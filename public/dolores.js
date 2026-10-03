@@ -35,7 +35,7 @@
         <div class="cap-user"></div>
         <div class="cap-dolores"></div>
       </div>
-      <div class="hint">Barra espaciadora: hablar o pausar</div>
+      <div class="hint">Espacio también inicia o detiene</div>
       <button class="dolores-link history-btn">Ver historial</button>`;
     document.body.appendChild(stage);
 
