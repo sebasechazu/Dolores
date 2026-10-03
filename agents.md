@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T19:39:08Z
+last_sync: 2026-10-03T19:41:18Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -83,10 +83,11 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 <!-- DOLORES:BEGIN errors -->
 | Fecha | Contrato | Comando | Exit | Firma del error | Estado |
 |-------|----------|---------|------|-----------------|--------|
+| 2026-10-03 16:41 | C-0003 | `.venv\Scripts\python.exe selftest.py` | 1 | ok   permisos de agents.md: Dolores no escribe errors ni handoff | abierto |
 <!-- DOLORES:END errors -->
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0002** · ok · Sección dueño en memoria global, MAX_CHARS 200, regla de guardado automático y check de selftest | Aplicado al reiniciar.
-Archivos: dolores/global_memory.py, prompts/dolores_system.md, selftest.py
+**C-0003** · failed · search en global_memory y herramienta buscar_memoria en strategist, con checks en selftest | REVERTIDO: el código quedó como antes.
+Archivos: dolores/global_memory.py, dolores/strategist.py, selftest.py
 <!-- DOLORES:END handoff -->
