@@ -54,6 +54,24 @@
     if (s) s.textContent = "No volví · revisá la consola";
   }
 
+  // Vigía del servidor: si cae y vuelve (reinicio, caída o automejora) la página recarga sola. No depende
+  // de que el aviso "restarting" llegue antes del corte, que sale 0,3 s antes y a veces se pierde: sin esto
+  // la pantalla quedaba con el orbe "escuchando" y sin conexión.
+  let serverDown = false;
+  setInterval(async () => {
+    if (restarting) return;
+    let up = false;
+    try { up = (await fetch("/favicon", { cache: "no-store" })).ok; } catch (_) { up = false; }
+    if (!up) {
+      if (!serverDown) { serverDown = true; clearTimeout(speechTimer); active = false; setState("restarting"); }
+      return;
+    }
+    if (serverDown) {
+      try { sessionStorage.setItem("dolores-restarted", "1"); } catch (_) {}
+      location.reload();
+    }
+  }, 2000);
+
   function build() {
     if (document.getElementById("dolores-stage")) return;
     const stage = document.createElement("div");
@@ -227,4 +245,7 @@
   // Chainlit monta su app de forma asíncrona: asegurar el escenario aunque re-renderice
   new MutationObserver(build).observe(document.documentElement, { childList: true, subtree: true });
   if (document.readyState !== "loading") build(); else document.addEventListener("DOMContentLoaded", build);
+  // Recién vuelto de un reinicio: reabrir el micrófono solo. En la ventana nativa (dolores_app.py) el permiso
+  // ya está concedido; en un navegador común puede exigir un toque y entonces queda "Volví · tocá para seguir".
+  if (returning) setTimeout(() => { if (returning && !active) toggle(); }, 2500);
 })();

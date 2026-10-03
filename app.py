@@ -10,6 +10,7 @@ Arranque:
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import threading
@@ -153,8 +154,33 @@ def _mentioned_projects(text: str) -> list[str]:
     return [pid for pid in registry.all() if f" {pid.replace('-', ' ')} " in spoken]
 
 
+REINICIO = Path.home() / ".dolores" / "reinicio.json"  # marca de "me reinicié a pedido": la sesión nueva la lee
+REINICIO_VIGENCIA_S = 180
+
+
+def _marcar_reinicio() -> None:
+    try:
+        project = _active()
+        REINICIO.parent.mkdir(parents=True, exist_ok=True)
+        REINICIO.write_text(json.dumps({"t": time.time(), "project": project.project_id if project else ""}),
+                            encoding="utf-8")
+    except OSError:  # la marca es un extra: no puede impedir el reinicio
+        pass
+
+
+def _leer_reinicio() -> dict | None:
+    """La marca de reinicio vigente (y la borra), o None. Una vez por reinicio."""
+    try:
+        data = json.loads(REINICIO.read_text(encoding="utf-8"))
+        REINICIO.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        return None
+    return data if time.time() - float(data.get("t", 0)) < REINICIO_VIGENCIA_S else None
+
+
 async def _restart() -> None:
     """Espera a que termine de sonar la voz y sale con RESTART_CODE: run_dolores.py la relanza."""
+    _marcar_reinicio()
     await asyncio.sleep(max(0.0, _state()["clock"].until - time.monotonic()) + 0.5)
     await ui_state("restarting")  # el navegador cierra el micrófono, muestra el estado y recarga al volver
     await asyncio.sleep(0.3)  # que el aviso salga antes de cortar el proceso
@@ -331,7 +357,13 @@ async def start() -> None:
     if project:
         _activate(project)
     where = f"Proyecto activo: {project.project_id}." if project else "No hay proyecto activo."
-    await cl.Message(content=f"Estoy despierta. {where}", author="Dolores").send()
+    if reinicio := _leer_reinicio():  # volvió de un reinicio pedido: avisar y preguntar cómo seguir
+        aviso = (f"Ya me reinicié. Seguimos en {project.project_id}. ¿Por dónde continuamos?" if project
+                 else "Ya me reinicié. ¿Qué proyecto abrimos?")
+        cl.user_session.get("state")["volvi"] = aviso  # se dice en voz alta apenas abra el micrófono
+        await cl.Message(content=aviso, author="Dolores").send()
+    else:
+        await cl.Message(content=f"Estoy despierta. {where}", author="Dolores").send()
     await ui_state("idle")
 
 
@@ -345,7 +377,10 @@ async def on_audio_start() -> bool:
     st = _state()
     st["detector"].reset()
     await ui_state("listening")
-    if _active():
+    if aviso := st.pop("volvi", None):  # recién reiniciada: el aviso va en voz alta, no el sonido ni la pregunta
+        st["greeted"] = True
+        asyncio.create_task(say(aviso))
+    elif _active():
         # Un sonido corto en vez de una frase: no tapa al usuario si empieza a hablar enseguida.
         # No cuenta para el half-duplex: dura menos que lo mínimo que el detector toma como voz.
         asyncio.create_task(_send_pcm(voice.chime_pcm(), "chime"))
