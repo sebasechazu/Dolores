@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T19:21:33Z
+last_sync: 2026-10-03T19:27:00Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -87,6 +87,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Estado executing en orbe mientras MiniMax corre | Aplicado al reiniciar.
-Archivos: app.py, public/dolores.css, public/dolores.js
+**C-0001** · ok · Medidores de tokens en el orbe: usage.py, strategist, executor, app, js, css | Aplicado al reiniciar.
+Archivos: app.py, dolores/executor.py, dolores/strategist.py, public/dolores.css, public/dolores.js, dolores/usage.py
 <!-- DOLORES:END handoff -->
