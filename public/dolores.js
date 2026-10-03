@@ -56,7 +56,6 @@
     stage.id = "dolores-stage";
     stage.dataset.state = state;
     stage.innerHTML = `
-      <div class="title">Dolores</div>
       <div class="project"></div>
       <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" style="color:hsl(var(--primary-foreground))">${MAZE}</button>
       <div class="status" aria-live="polite"></div>
