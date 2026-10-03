@@ -363,7 +363,18 @@ def _historial():
 @check("charla local: clasifica y degrada sin modelo")
 def _charla():
     from dolores import charla
-    assert charla.available() is False, "no hay modelo: no puede decir que está"
+    try:
+        import llama_cpp  # noqa: F401  (importar no carga el modelo ni toca la red)
+        hay_lib = True
+    except Exception:
+        hay_lib = False  # no instalada: available() tiene que dar False sin romperse
+    disponible = charla.available()  # sin red y sin cargar el modelo
+    assert isinstance(disponible, bool), disponible
+    assert disponible is (hay_lib and charla.modelo_valido()), (hay_lib, disponible)
+    if not hay_lib:
+        assert disponible is False, "sin llama_cpp no puede decir que está"
+    assert charla.MODEL_PATH.suffix == ".gguf", charla.MODEL_PATH
+    assert charla.NOMBRE_MODELO.endswith(".gguf") and charla.URL_MODELO.endswith(".gguf")
     assert charla.es_charla("¿qué onda?") is True
     assert charla.es_charla("arreglá el error del login") is False
     assert charla.es_charla("ok") is False, "una sola palabra no alcanza"

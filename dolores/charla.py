@@ -20,6 +20,9 @@ from pathlib import Path
 
 MODEL_PATH = Path(os.getenv("DOLORES_CHAT_MODEL", Path.home() / ".dolores" / "modelos" / "charla.gguf"))
 NOMBRE_MODELO = Path(MODEL_PATH).name or "charla.gguf"  # lo que hay que bajar, por si falta
+URL_MODELO = ("https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/"
+              "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+MIN_BYTES_MODELO = 200 * 1024 * 1024  # una descarga a medias o corrupta no sirve como modelo
 
 ESTILO_SISTEMA = (
     "Sos Dolores, la voz de Sebastián. Respondés en español rioplatense, en un máximo de dos "
@@ -45,16 +48,21 @@ def _normalizar(texto: str) -> str:
     return re.sub(r"[^\w\s]", " ", plano)
 
 
+def modelo_valido() -> bool:
+    """True si el GGUF está entero: existe y pesa lo que tiene que pesar. No lo carga."""
+    try:
+        return MODEL_PATH.is_file() and MODEL_PATH.stat().st_size > MIN_BYTES_MODELO
+    except OSError:
+        return False
+
+
 def available() -> bool:
     """True solo si hay modelo en disco y llama_cpp importable. No carga nada."""
     try:
         import llama_cpp  # noqa: F401
     except Exception:
         return False
-    try:
-        return MODEL_PATH.is_file()
-    except OSError:
-        return False
+    return modelo_valido()
 
 
 def es_charla(texto: str) -> bool:
