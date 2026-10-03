@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T18:32:55Z
+last_sync: 2026-10-03T19:12:20Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -87,18 +87,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Regla que oculta .captions agregada al final de dolores.css | Aplicado al reiniciar.
+**C-0001** · ok · Regla que oculta .status y .hint agregada al final de dolores.css | Aplicado al reiniciar.
 Archivos: public/dolores.css
-
-**C-0002** · ok · Un turno reune los fragmentos de una persona que hace pausas: se transcriben al
-toque y Dolores espera a que termine de hablar de verdad (0,7 s si la frase cerró, 2,5 s si quedó
-colgada). El saludo hablado pasa a ser un chime, las oraciones largas se parten en las comas para
-que la voz arranque antes, el reinicio recarga la página sola al volver el servidor y el proyecto
-activo sobrevive al reinicio y al F5.
-Archivos: app.py, dolores/turns.py, dolores/voice.py, dolores/strategist.py,
-dolores/project_manager.py, public/dolores.js, public/dolores.css, .chainlit/config.toml
-
-**C-0003** · ok · Si la transcripción de un fragmento falla, el fragmento se descarta y el turno se
-reprograma igual, en vez de quedar esperando una respuesta que nunca llega.
-Archivos: dolores/turns.py
 <!-- DOLORES:END handoff -->
