@@ -1,7 +1,8 @@
 """Charla local: cuando lo que se dice no es trabajo, lo contesta un modelo chico en la máquina.
 
-La idea es no gastar del cerebro: Dolores primero decide con es_charla() si el mensaje es charla
-o trabajo. Si es charla y hay un modelo GGUF local, responde con llama.cpp, sin red y sin clave.
+La idea es no gastar del cerebro: es_charla() decide si el turno es charla social o ayuda de la
+interfaz. Si lo es y hay un modelo GGUF local, responde con llama.cpp, sin red y sin clave.
+Cualquier otra cosa —aunque no hable de trabajo— la piensa el cerebro, que sí sabe del proyecto.
 Si no hay modelo (o no está llama_cpp), el módulo degrada: available() da False y responder() no
 dice nada, y la app sigue mandando el mensaje al cerebro como siempre.
 
@@ -27,16 +28,31 @@ URL_MODELO = ("https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/ma
 MIN_BYTES_MODELO = 200 * 1024 * 1024  # una descarga a medias o corrupta no sirve como modelo
 
 ESTILO_SISTEMA = (
-    "Sos Dolores, la voz de Sebastián. Respondés en español rioplatense, en un máximo de dos "
-    "oraciones, sin markdown y sin código."
+    "Sos la voz chica de Dolores, la interfaz de voz de Sebastián. Solo hacés charla liviana: "
+    "saludás, contás cómo estás y decís algo corto y común. Respondés en español rioplatense, "
+    "en un máximo de dos oraciones, sin markdown y sin código. No tenés proyectos, archivos ni "
+    "código: si te preguntan algo de eso, no lo inventes."
 )
 
-# Cualquier mención de trabajo manda el mensaje al cerebro: es el que sabe de proyectos.
-PALABRAS_TRABAJO = (
-    "proyecto", "codigo", "archivo", "funcion", "error", "compilar", "test", "commit", "script",
-    "base de datos", "servidor", "api", "deploy", "variable", "endpoint", "repositorio",
-    "interfaz", "orbe", "contrato", "ejecutor",
+# La IA local es la voz chica de la interfaz: saluda, contesta cómo está y ayuda a usarla.
+# TODO lo demás sube al cerebro, aunque no diga ninguna palabra de trabajo: un modelo chico no
+# tiene el proyecto, ni la memoria, ni por qué inventar una respuesta. La lista es blanca a
+# propósito, y corta: en negro, "no menciona trabajo" convertía al modelo local en el que
+# atendía por defecto y ahí era donde inventaba cosas.
+_PIEZA = (
+    r"hola|buenas?|buenos? dias?|buenas? tardes|buenas? noches|che|holis|buen dia|buenisimo"
+    r"|que onda|que mal|que pasa|que tenes|que haces|que tal"
+    r"|como andas|como estas|como vas|como te va|como te sentis|todo bien|todo ok"
+    r"|gracias|muchas gracias|de nada|adios|nos vemos|hasta luego|chau"
+    r"|contame algo|charlame|hablamos"
+    r"|que podes hacer|que sabes hacer|que me podes decir|ayuda|ayudame"
+    r"|que sos|quien sos|quien eres|como te llamas|que nombre tenes"
+    r"|como funcionas|que estas haciendo|me escuchas|me ois|estas ahi|me sentis bien"
 )
+# A lo sumo dos piezas: "hola como andas" y "que onda todo bien" son dos y entran;
+# "hola que onda tenes con el error del login" son cuatro y sube al cerebro.
+CHAT_SOCIAL = rf"(?:{_PIEZA})(?: (?:{_PIEZA}))?"
+_CHAT_SOCIAL = re.compile(CHAT_SOCIAL)
 MAX_PALABRAS_FRASE = 5  # el pedido explícito se busca en las primeras palabras del turno
 FRASES_ON = ("charla", "charlame", "charlá", "hablamos", "modo charla", "sin programar", "contame algo")
 FRASES_OFF = ("trabaja", "trabajá", "trabajemos", "modo trabajo", "programemos", "volvamos al codigo")
@@ -77,13 +93,14 @@ def available() -> bool:
 
 
 def es_charla(texto: str) -> bool:
-    """True si el mensaje no es trabajo. Determinista: ni IA ni red."""
+    """True solo para charla social o ayuda de la interfaz. Determinista: ni IA ni red."""
     if not texto or not texto.strip():
         return False
     if len(texto.split()) < 2:
         return False
-    plano = _normalizar(texto)
-    return not any(palabra in plano for palabra in PALABRAS_TRABAJO)
+    # _normalizar() vuelve cada signo de puntuación un espacio: "hola, ¿cómo andás?" llega
+    # como "hola   como andas" y hay que colapsarlos para que el patrón matchee.
+    return bool(_CHAT_SOCIAL.fullmatch(re.sub(r"\s+", " ", _normalizar(texto).strip())))
 
 
 def es_charla_explicito(texto: str) -> str:

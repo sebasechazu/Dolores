@@ -378,6 +378,18 @@ def _charla():
     assert charla.es_charla("¿qué onda?") is True
     assert charla.es_charla("arreglá el error del login") is False
     assert charla.es_charla("ok") is False, "una sola palabra no alcanza"
+    # La lista es blanca: una pregunta que pide información real sube al cerebro aunque no
+    # mentione trabajo. Con la lista negra en negro, el modelo local atendía estas y se inventaba.
+    for pregunta in ("¿qué hiciste hoy?", "¿cuál era el error del login?", "contame qué aprendiste ayer",
+                     "¿qué me sugerís hacer?", "decime quién sos", "¿cómo venía el proyecto?"):
+        assert charla.es_charla(pregunta) is False, pregunta
+    for social in ("hola, ¿cómo andás?", "qué onda, todo bien?", "gracias, chau",
+                   "che, ¿cómo te sentís?", "¿qué podés hacer?"):
+        assert charla.es_charla(social) is True, social
+    # "ayudame un poco" no es una charla social completa: sin pedido concreto, al cerebro
+    assert charla.es_charla("ayudame un poco") is False
+    # ni aunque arranque con un saludo: el whitelist matchea el turno entero
+    assert charla.es_charla("hola, ¿qué onda tenés con el error del login?") is False
     assert charla.es_charla_explicito("dale, charlame un rato") == "on"
     assert charla.es_charla_explicito("volvamos al código") == "off"
     assert charla.es_charla_explicito("arreglá el login") == ""
