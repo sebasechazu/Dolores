@@ -372,6 +372,15 @@ def _charla():
     assert charla.es_charla_explicito("arreglá el login") == ""
 
 
+@check("charla: el enrutado no rompe el cerebro")
+def _charla_ruta():
+    import app  # noqa: F401  (DOLORES_NO_WARMUP ya está puesto: importar no carga Whisper)
+    from dolores import charla
+    assert charla.es_charla_explicito("dale, charlame un rato") == "on"
+    assert charla.es_charla_explicito("volvamos al código") == "off"
+    assert isinstance(charla.available(), bool)  # sin red y sin cargar el modelo
+
+
 @check("automejora: aprobación obligatoria si toca archivos de seguridad")
 def _selfmod():
     from dolores import selfmod

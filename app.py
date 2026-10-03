@@ -14,15 +14,18 @@ import os
 import re
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import chainlit as cl
 
-from dolores import intents, lowpower, quick, selfmod, usage, voice
+from dolores import charla, intents, lowpower, quick, selfmod, usage, voice
 from dolores.executor import ExecutionReport
 from dolores.project_manager import Project, ProjectError, ProjectRegistry, load_last_project, save_last_project
 from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, discard_sessions
 from dolores.turns import TurnAssembler
+
+TURNO_CHAT_MAX = 6  # cuántos turnos de charla local recuerda la sesión (historial corto, en memoria)
 
 registry = ProjectRegistry()
 if "dolores" not in registry.all():  # Dolores es un proyecto más: "abrí el proyecto dolores" para mejorarla
@@ -44,6 +47,14 @@ def _active() -> Project | None:
 def _thread(project: Project) -> ProjectThread:
     # Un hilo por proyecto: el historial de A jamás entra al prompt de B.
     return _state()["threads"].setdefault(project.project_id, ProjectThread())
+
+
+def _historial_charla() -> deque:
+    """Historial corto de la charla local. Vive en la sesión: no se escribe ni sale de memoria."""
+    st = _state()
+    if "charla" not in st:
+        st["charla"] = deque(maxlen=TURNO_CHAT_MAX)
+    return st["charla"]
 
 
 def _activate(project: Project) -> None:
@@ -140,6 +151,29 @@ async def _switch_to(new: Project, speak: bool) -> None:
     await say(f"Proyecto {new.project_id} activo.{extra}", speak)
 
 
+async def _responder_local(texto: str, speak: bool) -> bool:
+    """Responde con el modelo local de charla, sin gastar del cerebro. False si no habló nada."""
+    if not charla.available():
+        return False  # sin modelo no se toca el orbe ni se abre un mensaje vacío
+    await ui_state("thinking")
+    reply = cl.Message(content="", author="Dolores")
+    speaker = _speaker() if speak else None
+    hablo = False
+    try:
+        async for trozo in charla.responder(texto, list(_historial_charla())):
+            limpio = voice.speakable(trozo)
+            if limpio:
+                hablo = True
+                if speaker:
+                    speaker.feed(limpio)  # mismo Speaker del resto: el tope de palabras no se toca
+                await reply.stream_token(limpio)
+    finally:
+        await reply.send()
+        if speaker:
+            await speaker.finish()
+    return hablo
+
+
 async def handle(text: str, speak: bool) -> None:
     async with _state()["lock"]:  # voz y texto no se pisan
         project = _active()
@@ -197,6 +231,23 @@ async def handle(text: str, speak: bool) -> None:
             print(f"[quick] {q.name}", flush=True)
             await ui_state("thinking")
             return await say(await quick.execute(q, project, text), speak)
+
+        # Charla local: si el turno no es trabajo y hay modelo en la máquina, no va al cerebro.
+        # approve/reject nunca entran acá: esos van siempre al cerebro.
+        if intent.kind not in ("approve", "reject"):
+            explicito = charla.es_charla_explicito(text)
+            if explicito == "on":
+                _state()["modo_charla"] = True
+            elif explicito == "off":
+                _state()["modo_charla"] = False
+            st = _state()
+            if "modo_charla" in st:
+                charla_on = st["modo_charla"] is True
+            else:
+                charla_on = charla.es_charla(text)
+            if charla_on and charla.available() and await _responder_local(text, speak):
+                _historial_charla().append(("sebas", text))
+                return
 
         await ui_state("thinking")
         reply = cl.Message(content="", author="Dolores")
