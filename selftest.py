@@ -171,6 +171,10 @@ def _intents():
         "modo normal": ("lowpower_off", ""),
         "Desactivá bajo consumo": ("lowpower_off", ""),
         "salí del bajo consumo": ("lowpower_off", ""),
+        "Vuelve al modo normal.": ("lowpower_off", ""),
+        "Dolores, volvé al modo normal": ("lowpower_off", ""),
+        "pasá a modo normal": ("lowpower_off", ""),
+        "usá Claude": ("lowpower_off", ""),
     }
     for text, (kind, arg) in cases.items():
         got = parse(text, pending_approval=False)

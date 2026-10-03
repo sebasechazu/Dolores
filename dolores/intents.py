@@ -37,6 +37,9 @@ _UNDO = re.compile(r"^(?:/undo|deshac[eé]|deshaz|revert[ií]|revierte)\s+(?:el\
 # Modo bajo consumo: el cerebro pasa de Claude a MiniMax. Verbos en todas las formas (fold_accents).
 _LOWPOWER_OFF = re.compile(
     r"^(?:/normal|modo\s+(?:de\s+)?(?:consumo\s+)?normal"
+    r"|(?:volv[eé]|vuelve|volver|volvamos|regres[aá]|regresa|regresar|pas[aá]|pasa|pasar|"
+    r"pon[eé]te|ponete|pon[eé]|poner)\s+(?:al?\s+|el\s+)?modo\s+(?:de\s+)?(?:consumo\s+)?normal"
+    r"|(?:us[aá]|usa|usar|usemos)\s+(?:a\s+)?claude"
     r"|(?:desactiv[aá]|desactiva|desactivar|desactives|quitale|quitar|sac[aá]|saca|sacar|salis|"
     r"sal[ií]|sali|salir)\s+(?:de[l]?\s+|el\s+|la\s+|los\s+)?(?:modo\s+)?(?:de\s+)?bajo\s+consumo)\b", re.I)
 _LOWPOWER_ON = re.compile(
