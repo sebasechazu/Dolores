@@ -25,8 +25,25 @@ BACKEND_WRITABLE = {"profile", "errors", "handoff", "directive", "memory"}
 MAX_ERROR_ROWS = 10
 
 
+REPOS_PATH = DOLORES_HOME / "repos.json"  # {"roots": ["C:\\repositorios"]}: carpetas donde viven tus repos
+SCAN_DEPTH = 2  # raíz/repo y raíz/contenedor/repo
+SCAN_MAX_DIRS = 300  # tope de carpetas miradas por raíz: un escaneo nunca puede colgar el inicio de sesión
+
+
 class ProjectError(Exception):
     pass
+
+
+def repo_roots() -> list[Path]:
+    """Carpetas a escanear en busca de repos: DOLORES_REPOS (separadas por ';') o ~/.dolores/repos.json."""
+    if env := os.getenv("DOLORES_REPOS"):
+        raw = [p for p in env.split(";") if p.strip()]
+    else:
+        try:
+            raw = list(json.loads(REPOS_PATH.read_text(encoding="utf-8")).get("roots", []))
+        except (OSError, ValueError, AttributeError):
+            raw = []
+    return [Path(p).expanduser() for p in raw if isinstance(p, str)]
 
 
 @dataclass(frozen=True)
@@ -70,6 +87,52 @@ class ProjectRegistry:
         self._data[pid] = str(root)
         self.save()
         return Project(pid, root)
+
+    def scan(self, roots: list[Path]) -> list[str]:
+        """Registra los repos (carpetas con .git) que viven en `roots`, hasta SCAN_DEPTH niveles.
+
+        Solo suma proyectos nuevos: nunca borra ni pisa uno ya registrado, y no escribe nada dentro de
+        los repos (agents.md recién se crea al abrir el proyecto). Una carpeta cuyo destino real queda
+        fuera de la raíz (enlace simbólico) se ignora. Devuelve los ids que agregó."""
+        added: list[str] = []
+        known = {Path(p).resolve() for p in self._data.values()}
+        for root in roots:
+            try:
+                base = root.resolve()
+                if not base.is_dir():
+                    continue
+                level, seen = [base], 0
+                for _ in range(SCAN_DEPTH):
+                    nxt: list[Path] = []
+                    for folder in level:
+                        for child in sorted(folder.iterdir()):
+                            seen += 1
+                            if seen > SCAN_MAX_DIRS:
+                                break
+                            if child.name.startswith(".") or not child.is_dir():
+                                continue
+                            real = child.resolve()
+                            if not real.is_relative_to(base):  # symlink que escapa de la raíz
+                                continue
+                            if (real / ".git").exists():
+                                if real in known:
+                                    continue
+                                pid = _slug(real.name)
+                                if pid in self._data:  # mismo nombre en otra carpeta: se desambigua con el padre
+                                    pid = _slug(f"{real.parent.name}-{real.name}")
+                                if not pid or pid in self._data:
+                                    continue
+                                self._data[pid] = str(real)
+                                known.add(real)
+                                added.append(pid)
+                            else:
+                                nxt.append(real)
+                    level = nxt
+            except OSError:  # carpeta ilegible o disco ausente: se salta, el inicio sigue
+                continue
+        if added:
+            self.save()
+        return added
 
     def resolve(self, query: str) -> Project:
         """Nombre del registro (exacto o difuso) o ruta absoluta. Nunca otra cosa."""

@@ -24,7 +24,8 @@ from chainlit import server as cl_server
 
 from dolores import charla, chatlog, intents, lowpower, quick, selfmod, usage, voice, voice_id
 from dolores.executor import ExecutionReport
-from dolores.project_manager import Project, ProjectError, ProjectRegistry, load_last_project, save_last_project
+from dolores.project_manager import (
+    Project, ProjectError, ProjectRegistry, load_last_project, repo_roots, save_last_project)
 from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, discard_sessions
 from dolores.turns import TurnAssembler
 
@@ -197,6 +198,18 @@ async def _switch_to(new: Project, speak: bool) -> None:
     await say(f"Proyecto {new.project_id} activo.{extra}", speak)
 
 
+def _buscar_repos() -> list[str]:
+    """Suma al registro los repos nuevos de las carpetas configuradas (~/.dolores/repos.json)."""
+    try:
+        added = registry.scan(repo_roots())
+    except Exception as e:  # noqa: BLE001 — buscar repos es un extra: nunca puede romper la sesión
+        print(f"[proyectos] no pude buscar repos: {e}", flush=True)
+        return []
+    if added:
+        print(f"[proyectos] repos nuevos: {', '.join(added)}", flush=True)
+    return added
+
+
 async def _responder_charla(texto: str, speak: bool) -> str:
     """Responde la charla con una frase fija o con MiniMax, sin gastar del cerebro. "" si no habló nada."""
     if charla.respuesta_fija(texto) is None and not charla.available():
@@ -236,6 +249,9 @@ async def handle(text: str, speak: bool) -> None:
         chatlog.log_turn(project.project_id if project else 'sin_proyecto', 'sebas', text)
         intent = intents.parse(text, pending_approval=bool(thread and thread.pending_contract))
         print(f"[intent] {intent.kind} {intent.arg!r} <- {text!r}", flush=True)
+
+        if intent.kind in ("switch", "switch_maybe", "list"):
+            _buscar_repos()  # un repo recién clonado aparece sin reiniciar
 
         if intent.kind == "switch_maybe":  # "metete en X": solo si X es un proyecto registrado
             try:
@@ -349,6 +365,7 @@ async def start() -> None:
         "detector": detector, "clock": voice.VoiceClock(), "greeted": False, "orb": "idle",
         "turn": TurnAssembler(voice.transcribe_pcm, lambda: detector.in_speech, _on_partial, _on_turn),
     })
+    _buscar_repos()  # en cada inicio de sesión: la lista de proyectos se arma sola
     # Orden: DOLORES_ROOT > el último proyecto que eligió el usuario > el repo desde donde arrancó
     project = None
     try:

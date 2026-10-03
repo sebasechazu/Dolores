@@ -436,6 +436,31 @@ def _charla_ruta():
     assert isinstance(charla.available(), bool)  # sin red: solo mira la clave
 
 
+@check("proyectos: el escaneo de repos suma los nuevos, no pisa ni escribe dentro de ellos")
+def _escaneo_repos():
+    import shutil
+    from dolores.project_manager import ProjectRegistry
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        raiz = tmp / "repos"
+        for ruta in ("uno/.git", "contenedor/dos/.git", "contenedor/otro/.git", "sin-git/carpeta", ".oculto/x/.git",
+                     "a/profundo/mas/.git", "b/uno/.git"):
+            (raiz / ruta).mkdir(parents=True)
+        (raiz / "archivo.txt").write_text("x", encoding="utf-8")
+        registro = ProjectRegistry(tmp / "projects.json")
+        registro.register(tmp / "propio", "uno")  # ya existe un "uno" apuntando a otra carpeta
+        nuevos = registro.scan([raiz, tmp / "no-existe"])
+        # "uno" ya estaba registrado: los repos que se llaman igual se desambiguan con la carpeta que los contiene
+        assert sorted(nuevos) == ["b-uno", "dos", "otro", "repos-uno"], nuevos
+        assert registro.all()["uno"] == str((tmp / "propio").resolve()), "no pisa un proyecto ya registrado"
+        assert "profundo" not in registro.all() and "carpeta" not in registro.all() and "x" not in registro.all()
+        assert registro.scan([raiz]) == [], "la segunda pasada no agrega nada"
+        assert not (raiz / "contenedor" / "dos" / "agents.md").exists(), "escanear no escribe dentro de los repos"
+        assert ProjectRegistry(tmp / "projects.json").all() == registro.all(), "queda guardado en disco"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
 def _umbral_voz():
     from dolores import voice_id
