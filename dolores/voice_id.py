@@ -27,6 +27,18 @@ def _encoder_instance():
     return _encoder
 
 
+def warmup() -> None:
+    """Precargar el modelo y las librerías de audio con un audio de prueba, en un hilo de fondo.
+
+    Sin esto, la primera verificación o el primer enrolamiento de cada arranque tardan ~25 s
+    (imports y compilación de librosa/numba): el turno quedaba sin respuesta todo ese tiempo."""
+    try:
+        sr = 16000
+        _embed((np.random.randn(sr * 2) * 800).astype(np.int16).tobytes(), sr)
+    except Exception as e:  # noqa: BLE001 — sin la librería: se reintenta al primer uso real
+        print(f"[voz] no pude precargar la verificación de hablante: {e}", flush=True)
+
+
 def has_profile() -> bool:
     return PROFILE_PATH.exists()
 
@@ -38,7 +50,10 @@ def _embed(pcm: bytes, sample_rate: int) -> np.ndarray:
 def enroll_pcm(pcm: bytes, sample_rate: int) -> None:
     """Guarda el embedding de esta voz como el perfil del dueño."""
     PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    np.save(str(PROFILE_PATH), _embed(pcm, sample_rate))
+    nuevo = _embed(pcm, sample_rate)  # si el modelo falla, el perfil anterior sigue intacto
+    if PROFILE_PATH.exists():  # enrolar de nuevo pisa el perfil: queda la copia por si el nuevo sale peor
+        PROFILE_PATH.with_suffix(".bak.npy").write_bytes(PROFILE_PATH.read_bytes())
+    np.save(str(PROFILE_PATH), nuevo)
 
 
 def verify_pcm(pcm: bytes, sample_rate: int) -> float:

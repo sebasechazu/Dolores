@@ -70,8 +70,12 @@ _NEGADO = re.compile(r"\bno\b[^.,;!?]{0,25}\b(?:sal|sac|pas|vuelv|volv|pon|activ
 _YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|hazlo|ejecutalo|ejecútalo|aprobado)\b", re.I)
 _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)
 # Enrolar la voz: se mira antes que todo lo demás para que no caiga en "chat".
+# Pisa el perfil guardado, así que exige "mi voz" explícito y una frase corta ("grabar mi voz, estoy hablando"):
+# "sigamos con lo de grabar voz" o una charla larga sobre el tema no pueden dispararlo.
 _ENROLL = re.compile(
-    r"^(?:graba\s+mi\s+voz|grabame\s+(?:la\s+)?voz|reconoce\s+mi\s+voz|enrola(?:r)?me|soy\s+yo\s+grabame)\b", re.I)
+    r"\b(?:grab\w*|registr\w*|enrol\w*|aprend\w*|reconoc\w*|memoriz\w*)\s+(?:a\s+)?mi\s+voz\b"
+    r"|\b(?:grabame|enrolame|registrame)\s+(?:la\s+)?voz\b|\benrolame\b|\bsoy\s+yo\s+grabame\b", re.I)
+ENROLL_MAX_PALABRAS = 8
 
 
 @dataclass
@@ -110,7 +114,7 @@ def parse(text: str, pending_approval: bool) -> Intent:
             return Intent("approve")
         if _NO.match(t):
             return Intent("reject")
-    if _ENROLL.match(t):
+    if _ENROLL.search(t) and len(t.split()) <= ENROLL_MAX_PALABRAS and not re.match(r"no\b", t, re.I):
         return Intent("enroll_voice")
     if m := _SWITCH_EXPLICIT.match(t) or _SWITCH_PATH.match(t):
         return Intent("switch", _clean_name(next(g for g in m.groups() if g)))

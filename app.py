@@ -29,6 +29,7 @@ from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, di
 from dolores.turns import TurnAssembler
 
 TURNO_CHAT_MAX = 6  # cuántos mensajes de charla recuerda la sesión (historial corto, en memoria)
+ENROLL_MIN_S = 3.0  # audio mínimo para enrolar la voz: el embedding de una frase corta es poco confiable
 
 
 @cl_server.app.middleware("http")
@@ -46,6 +47,7 @@ if "dolores" not in registry.all():  # Dolores es un proyecto más: "abrí el pr
     registry.register(selfmod.DOLORES_ROOT, "dolores")
 def _warmup() -> None:
     voice.warmup()  # Whisper (respaldo de MiniMax) antes de la primera frase
+    voice_id.warmup()  # verificación de hablante: la primera llamada tarda ~25 s si no se precarga
 
 
 if not os.getenv("DOLORES_NO_WARMUP"):  # cargado en un hilo: no tiene que frenar el arranque
@@ -419,14 +421,32 @@ async def _on_partial(text: str) -> None:
 
 async def _on_turn(text: str, pcm: bytes) -> None:
     if intents.parse(text, pending_approval=False).kind == "enroll_voice":
-        voice_id.enroll_pcm(pcm, voice.SAMPLE_RATE)
+        segundos = len(pcm) / 2 / voice.SAMPLE_RATE  # PCM16 mono
+        if segundos < ENROLL_MIN_S:  # con menos audio el perfil sale flojo y después no te reconoce
+            print(f"[voz] enrolamiento corto: {segundos:.1f}s", flush=True)
+            await say("Necesito oírte unos segundos más. Decí: grabar mi voz, y seguí hablando de lo que quieras.")
+            return
+        try:  # cargar el modelo y calcular el perfil es CPU: en un hilo, para no trabar el micrófono
+            await asyncio.to_thread(voice_id.enroll_pcm, pcm, voice.SAMPLE_RATE)
+        except Exception as e:  # falta la librería, disco, audio inválido: nunca dejar mudo ni caer
+            _log_error(e)
+            print(f"[voz] no pude enrolar: {type(e).__name__}: {e}", flush=True)
+            await say("No pude guardar tu voz. El error quedó en el registro.")
+            return
+        print(f"[voz] perfil guardado ({segundos:.1f}s de audio)", flush=True)
         await say("Listo, ya te reconozco.")
         return
     if voice_id.has_profile():  # sin perfil no hay bloqueo: modo arranque
-        score = voice_id.verify_pcm(pcm, voice.SAMPLE_RATE)
+        try:
+            score = await asyncio.to_thread(voice_id.verify_pcm, pcm, voice.SAMPLE_RATE)
+        except Exception as e:  # si la verificación falla, mejor dejar pasar que dejar a Dolores sorda
+            _log_error(e)
+            print(f"[voz] no pude verificar al hablante: {type(e).__name__}: {e}", flush=True)
+            score = 1.0
         if score < voice_id.THRESHOLD:
             print(f"[voz] hablante no reconocido (score={score:.3f})", flush=True)
             return
+        print(f"[voz] hablante ok (score={score:.3f})", flush=True)
     await ui_state("thinking", text, who="user")
     await cl.Message(content=text, author="Vos", type="user_message").send()
     await handle(text, speak=True)
