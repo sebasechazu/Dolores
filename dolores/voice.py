@@ -14,6 +14,7 @@ import unicodedata
 import uuid
 import wave
 from collections import deque
+from pathlib import Path
 from typing import Awaitable, Callable
 
 import av
@@ -160,7 +161,32 @@ async def transcribe_pcm(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> str:
             print(f"[voz] MiniMax STT falló ({e}); uso Whisper.", flush=True)
     if text is None:
         text = await asyncio.to_thread(_whisper_stt, audio)
+    _debug_voz(audio, text)
     return "" if _HALLUCINATIONS.search(text) else text
+
+
+_DEBUG_DIR = Path.home() / ".dolores"
+
+
+def _debug_voz(audio: np.ndarray, text: str) -> None:
+    """Dejar en archivo el audio que hears al ASR y lo que devuelve, para diagnosticar la voz.
+
+    Son las dos cosas que hacen falta cuando el transcript llega raro: el wav permite reproducirlo
+    fuera de la app y la línea del log muestra el texto crudo, sin el filtrado de hallucinations.
+    """
+    try:
+        _DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(_DEBUG_DIR / "ultima_frase.wav"), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+        rms = float(np.sqrt((audio ** 2).mean()))
+        pico = float(np.abs(audio).max())
+        with (_DEBUG_DIR / "voz.log").open("a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%H:%M:%S')} {len(audio)/16000:.1f}s rms={rms:.5f} pico={pico:.5f} {text!r}\n")
+    except OSError:  # diagnosticar la voz nunca puede romper la conversación
+        pass
 
 
 # Palabras con las que una frase hablada queda colgada: "hay un…", "y…", "como…", "eh…"
