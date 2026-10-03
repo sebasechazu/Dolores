@@ -193,6 +193,8 @@ def build_executor_prompt(contract: dict, project: Project) -> str:
         "blocked=true SOLO si no podés implementar el contrato (archivo inexistente, contrato contradictorio, "
         "necesitás tocar un archivo fuera de files_allowed).\n"
         "No expliques lo que hacés ni resumas el código: nadie lo lee.\n"
+        "El campo summary y el campo reason van SIEMPRE en español rioplatense, sin importar el idioma "
+        "del contrato ni el del código.\n"
         "Al terminar, imprimí en la última línea SOLO este JSON (summary: máximo 15 palabras, "
         "el hecho, sin adjetivos; reason: máximo 15 palabras):\n"
         '{"summary": "...", "files_changed": ["ruta/relativa", ...], "blocked": false, "reason": ""}'
