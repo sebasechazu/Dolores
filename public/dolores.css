@@ -156,7 +156,7 @@
 
 /* ---------- separación de la etiqueta y del orbe ---------- */
 #dolores-stage .project { top: 28px; font-size: 14px; }
-#dolores-orb { --size: min(70vw, 48vh, 420px); }
+#dolores-orb { --size: min(82vw, 62vh, 560px); }
 
 /* ---------- modo bajo consumo: MiniMax piensa; el orbe se ve azul, sin romper la animación ---------- */
 [data-lowpower="1"] { --primary: 205 80% 46%; --ring: 205 80% 46%; }
