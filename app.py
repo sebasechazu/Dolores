@@ -160,14 +160,23 @@ async def _responder_local(texto: str, speak: bool) -> bool:
     reply = cl.Message(content="", author="Dolores")
     speaker = _speaker() if speak else None
     hablo = False
+    crudo = ""
+    enviado = ""
     try:
         async for trozo in charla.responder(texto, list(_historial_charla())):
-            limpio = voice.speakable(trozo)
-            if limpio:
+            crudo += trozo
+            # La limpieza va sobre el texto ACUMULADO, no sobre cada pedazo: el modelo local
+            # transmite "Hola" / " Cl" / "au" y limpiar el pedazo le borraba el espacio (strip),
+            # dejando "HolaClau". speakable nunca toca espacios internos, así que lo ya
+            # emitido no cambia y alcanza con mandar la parte nueva.
+            limpio = voice.speakable(crudo)
+            nuevo = limpio[len(enviado):]
+            if nuevo:
                 hablo = True
                 if speaker:
-                    speaker.feed(limpio)  # mismo Speaker del resto: el tope de palabras no se toca
-                await reply.stream_token(limpio)
+                    speaker.feed(nuevo)  # mismo Speaker del resto: el tope de palabras no se toca
+                await reply.stream_token(nuevo)
+            enviado = limpio
     finally:
         await reply.send()
         if speaker:

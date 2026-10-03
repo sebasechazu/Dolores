@@ -392,6 +392,26 @@ def _charla_ruta():
     assert isinstance(charla.available(), bool)  # sin red y sin cargar el modelo
 
 
+@check("charla: los espacios sobreviven a la limpieza por pedazo")
+def _charla_espacios():
+    """El modelo local transmite "Hola" / " Cl" / "au": limpiar cada pedazo pegaba las palabras."""
+    from dolores import voice
+    deltas = ["Hola", " Cl", "au", ",", " me", " s", "iento", " bien", "."]
+    crudo = "".join(deltas)
+
+    por_pedazo = "".join(voice.speakable(d) for d in deltas)
+    assert por_pedazo != crudo, "el bug ya no se reproduce: speakable no borra espacios"
+    assert por_pedazo == "HolaClau,mesientobien.", por_pedazo
+
+    # lo que hace la app: limpiar el acumulado y mandar solo lo nuevo
+    acumulado, enviado = "", ""
+    for d in deltas:
+        acumulado += d
+        limpio = voice.speakable(acumulado)
+        enviado += limpio[len(enviado):]
+    assert enviado == crudo, (enviado, crudo)
+
+
 @check("automejora: aprobación obligatoria si toca archivos de seguridad")
 def _selfmod():
     from dolores import selfmod
