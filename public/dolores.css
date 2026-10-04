@@ -229,3 +229,10 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
 [data-state="executing"] #dolores-orb img { animation-duration: 2.4s; }
 @keyframes orb-swirl { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { #dolores-orb img { animation: none !important; } }
+
+/* ---------- cargando: el orbe está despierto pero Dolores todavía no (modelos de voz) ---------- */
+[data-state="loading"] #dolores-orb, [data-state="preparing"] #dolores-orb { animation: breathe 2.4s ease-in-out infinite; cursor: progress; }
+[data-state="loading"] #dolores-orb img, [data-state="preparing"] #dolores-orb img { animation: orb-swirl 9s linear infinite; }
+[data-state="loading"] #dolores-orb::before, [data-state="preparing"] #dolores-orb::before { animation: breathe 2.4s ease-in-out infinite; opacity: .7; }
+[data-state="loading"] .status, [data-state="preparing"] .status { color: hsl(var(--primary) / .9); }
+#dolores-stage[data-state="loading"] .status, #dolores-stage[data-state="preparing"] .status { display: block !important; }

@@ -39,6 +39,9 @@ VERIFY_MIN_S = 2.0  # con menos audio el embedding de voz es poco fiable: "Sí, 
 async def _revalidar_public(request, call_next):
     """Dolores se edita a sí misma: sin esto el navegador reusa su copia vieja de dolores.js y .css
     tras un reinicio (el servidor no manda Cache-Control) y hace falta un hard refresh a mano."""
+    if request.url.path == "/dolores-ready":  # el orbe espera acá a que Dolores termine de cargar antes de ofrecer hablar
+        from starlette.responses import JSONResponse
+        return JSONResponse({"ready": _LISTA.is_set()}, headers={"Cache-Control": "no-store"})
     respuesta = await call_next(request)
     if request.url.path.startswith("/public/"):
         respuesta.headers["Cache-Control"] = "no-cache"  # revalida con ETag: barato si no cambió

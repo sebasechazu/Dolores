@@ -2,6 +2,7 @@
 // y refleja el estado que el servidor envía por cl.send_window_message.
 (() => {
   const LABELS = {
+    loading: "Cargando…",
     idle: "Tocá para hablar",
     connecting: "Conectando…",
     preparing: "Preparando…",
@@ -16,7 +17,7 @@
   };
   const ORB_IMG = `<img src="/public/orbe.webp" alt="" draggable="false">`;
 
-  let state = "idle";
+  let state = "loading";      // hasta que el servidor avisa que cargó (/dolores-ready): orbe girando, sin ofrecer hablar
   let lowpower = false;        // MiniMax piensa en vez de Claude: el orbe se ve azul
   let agent = "";              // quién piensa ahora: "claude" | "minimax" | "executor" | "" (el CSS lo traduce a color)
   let active = false;          // conversación de voz abierta
@@ -31,6 +32,20 @@
   let returning = false;
   try { returning = sessionStorage.getItem("dolores-restarted") === "1"; sessionStorage.removeItem("dolores-restarted"); } catch (_) {}
   if (returning) state = "back";
+
+  // Mientras el servidor carga (reconocimiento de voz, verificación de hablante) el orbe gira y dice "Cargando…":
+  // recién cuando está listo pasa a reposo. Si el servidor todavía no responde, sigue cargando.
+  (async function esperarCarga() {
+    while (state === "loading") {
+      let lista = false;
+      try {
+        const r = await fetch("/dolores-ready", { cache: "no-store" });
+        try { lista = !!(await r.json()).ready; } catch (_) { lista = true; }  // un servidor sin este aviso: ya está
+      } catch (_) {}  // sin conexión todavía: sigue cargando
+      if (lista) { if (state === "loading") setState("idle"); return; }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  })();
   // El modo se repinta al recibirlo del servidor; el último conocido evita el parpadeo al recargar
   try { lowpower = sessionStorage.getItem("dolores-lowpower") === "1"; } catch (_) {}
 
@@ -179,6 +194,7 @@
   }
 
   function toggle() {
+    if (state === "loading") return;  // todavía cargando: tocar el orbe no hace nada
     returning = false;
     active = !active;
     pressChainlitMic();
