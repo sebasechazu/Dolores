@@ -22,8 +22,8 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import (charla, chatlog, documentos, filtro, intents, launcher, lowpower, nuevo_proyecto, quick, selfmod, semantica, usage, vision,
-                     vivo, voice, voice_id, web)
+from dolores import (aprender, charla, chatlog, diario, documentos, filtro, intents, launcher, lowpower, nuevo_proyecto,
+                     quick, recordatorios, selfmod, semantica, usage, vision, vivo, voice, voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
     Project, ProjectError, ProjectRegistry, load_last_project, repo_roots, save_last_project)
@@ -450,22 +450,67 @@ async def _buscar_en_la_web(consulta: str, motor: str, speak: bool) -> None:
     chatlog.log_turn((_active().project_id if _active() else "sin_proyecto"), "dolores", r.hablado)
 
 
+_TAREAS: set = set()  # tareas en segundo plano: sin esta referencia Python las puede descartar a medio camino
+_PIDE_GUARDAR = re.compile(r"\b(?:guard[aá]\w*|anot[aá]\w*|acord[aá]te|record[aá]\w*|apunt[aá]\w*|no\s+te\s+olvid\w+)\b", re.I)
+RECORDATORIOS_CADA_S = 30
+
+
+def _segundo_plano(corrutina) -> None:
+    tarea = asyncio.create_task(corrutina)
+    _TAREAS.add(tarea)
+    tarea.add_done_callback(_TAREAS.discard)
+
+
+async def _aprender_ahora() -> None:
+    """Repasa lo último que se charló (modo charla): hechos duraderos a la memoria global, ánimo y temas al diario."""
+    st = _state()
+    turnos, st["por_aprender"] = list(st.get("por_aprender") or []), []
+    if not turnos:
+        return
+    try:
+        await aprender.aprender(turnos, list(registry.all()))
+    except Exception as e:  # noqa: BLE001 — aprender es un extra: nunca rompe la charla
+        print(f"[aprender] falló: {type(e).__name__}: {e}", flush=True)
+
+
+async def _vigia_recordatorios() -> None:
+    """Cada medio minuto mira si llegó la hora de algún recordatorio y lo dice. También los que vencieron mientras
+    Dolores estaba apagada. Espera a que no esté hablando ni pensando para no pisar la conversación."""
+    st = _state()
+    await asyncio.sleep(5)
+    while True:
+        try:
+            if st.get("orb") not in ("thinking", "searching", "executing", "speaking"):
+                for d in recordatorios.reclamar_vencidos():
+                    async with st["lock"]:
+                        await say(f"Sebastián, recordatorio: {d['texto']}.", True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 — el vigía no puede morir por un fallo suelto
+            print(f"[recordatorios] {type(e).__name__}: {e}", flush=True)
+        await asyncio.sleep(RECORDATORIOS_CADA_S)
+
+
 async def _responder_charla(texto: str, speak: bool) -> str:
     """Responde la charla con una frase fija o con MiniMax, sin gastar del cerebro. "" si no habló nada."""
-    if charla.respuesta_fija(texto) is None and not charla.available():
+    modo = bool(_state().get("modo_charla"))  # modo charla: sin frases fijas, con la memoria del dueño y sin escalar
+    if (modo or charla.respuesta_fija(texto) is None) and not charla.available():
         return ""  # sin clave no se toca el orbe ni se abre un mensaje vacío
     # una frase fija no usa ningún modelo (color neutro); lo demás lo piensa MiniMax (azul)
-    agente = "" if charla.respuesta_fija(texto) is not None else "minimax"
+    agente = "" if (not modo and charla.respuesta_fija(texto) is not None) else "minimax"
     await ui_state("thinking", agent=agente)
     reply = cl.Message(content="", author=_autor(agente))
     speaker = _speaker() if speak else None
     crudo = ""
     enviado = ""
     try:
-        contexto = charla.contexto_proyecto(_active())  # resumen liviano: MiniMax no tiene el proyecto
-        if doc := _contexto_documentos(texto, MAX_CONTEXTO_DOC_CHARLA):  # y los fragmentos del documento que vienen al caso
-            contexto = f"{contexto}\n\n{doc}".strip()
-        async for trozo in charla.responder(texto, list(_historial_charla()), contexto):
+        if modo:  # solo lo que sabe del dueño y su diario reciente: más barato que el resumen del proyecto
+            contexto = f"{charla.contexto_modo_charla()}\n\n{diario.resumen_reciente()}".strip()
+        else:
+            contexto = charla.contexto_proyecto(_active())  # resumen liviano: MiniMax no tiene el proyecto
+            if doc := _contexto_documentos(texto, MAX_CONTEXTO_DOC_CHARLA):  # y los fragmentos del documento que vienen al caso
+                contexto = f"{contexto}\n\n{doc}".strip()
+        async for trozo in charla.responder(texto, list(_historial_charla()), contexto, modo_charla=modo):
             crudo += trozo
             # La limpieza va sobre el texto ACUMULADO, no sobre cada pedazo: el modelo
             # transmite "Hola" / " Cl" / "au" y limpiar el pedazo le borraba el espacio (strip),
@@ -546,6 +591,21 @@ async def handle(text: str, speak: bool) -> None:
                 _activate(registry.resolve("dolores"))  # se borró el activo: vuelve a Dolores
             return await say(frase, speak)
 
+        if intent.kind == "reminder":  # "recordame mañana a las nueve que…": fecha y hora con reglas fijas, sin IA
+            hecho = recordatorios.parsear(intent.arg)
+            if not hecho or not hecho[1]:
+                return await say("¿Para cuándo y qué? Por ejemplo: recordame mañana a las nueve que llame al médico.", speak)
+            cuando, que = hecho
+            recordatorios.crear(cuando, que)
+            return await say(f"Listo. {recordatorios.hablado(cuando).capitalize()}: {que}.", speak)
+
+        if intent.kind == "reminders_list":
+            return await say(recordatorios.resumen_para_voz(), speak)
+
+        if intent.kind == "reminders_clear":
+            n = recordatorios.borrar(intent.arg)
+            return await say(f"Borré {n} recordatorio{'s' if n != 1 else ''}." if n else "No encontré ese recordatorio.", speak)
+
         if intent.kind in ("open_app", "system"):  # abrir programas y tocar el sistema: sin modelo y sin pedir permiso
             hacer = launcher.abrir if intent.kind == "open_app" else launcher.accion_sistema
             r = await asyncio.to_thread(hacer, intent.arg)
@@ -574,6 +634,26 @@ async def handle(text: str, speak: bool) -> None:
             await ui_state(_state().get("orb") or "idle")  # el orbe se pinta con el modo, sin cortar la voz
             return await say("Modo bajo consumo activado." if on else "Modo normal.", speak)
 
+        # Modo charla: "modo charla" / "charlemos" lo enciende y pasa a Dolores al proyecto dolores; "modo trabajo" lo
+        # apaga. Mientras está encendido todo lo conversa MiniMax (barato), se escribe el diario y se aprende del dueño.
+        if intent.kind == "chat" and (cambio := charla.es_charla_explicito(text)):
+            st = _state()
+            if cambio == "on":
+                st["modo_charla"] = True
+                if not project or project.project_id != "dolores":
+                    _activate(registry.resolve("dolores"))
+                    project = _active()
+                    thread = _thread(project)
+                if charla.es_solo_orden(text):
+                    return await say("Modo charla. Estamos en el proyecto dolores. Contame lo que quieras.", speak)
+            elif st.get("modo_charla"):
+                st["modo_charla"] = False
+                _segundo_plano(_aprender_ahora())  # lo que quedó sin repasar se guarda al cerrar
+                if charla.es_solo_orden(text):
+                    return await say("Volvemos al trabajo.", speak)
+            else:
+                st["modo_charla"] = False
+
         if not project:
             # Sin proyecto el cerebro no puede actuar: si la frase nombra UN proyecto registrado, entrar ahí
             mentioned = _mentioned_projects(text)
@@ -590,11 +670,6 @@ async def handle(text: str, speak: bool) -> None:
         # Charla: si el turno no es trabajo, lo contesta MiniMax (o una frase fija) y no va al cerebro.
         # approve/reject nunca entran acá: esos van siempre al cerebro.
         if intent.kind not in ("approve", "reject"):
-            explicito = charla.es_charla_explicito(text)
-            if explicito == "on":
-                _state()["modo_charla"] = True
-            elif explicito == "off":
-                _state()["modo_charla"] = False
             st = _state()
             if "modo_charla" in st:
                 charla_on = st["modo_charla"] is True
@@ -603,6 +678,12 @@ async def handle(text: str, speak: bool) -> None:
                              or charla.es_conversacion(text, hay_contrato=bool(thread.pending_contract),
                                                        pregunta_abierta=bool(st.get("pregunta_brain"))))
             if charla_on and (dicho := await _responder_charla(text, speak)):
+                if st.get("modo_charla"):  # el modo charla deja la charla por escrito y aprende de ella cada pocos turnos
+                    diario.registrar_turno("sebas", text)
+                    diario.registrar_turno("dolores", dicho)
+                    st.setdefault("por_aprender", []).extend([("sebas", text), ("dolores", dicho)])
+                    if len(st["por_aprender"]) >= 2 * aprender.CADA_N_TURNOS or _PIDE_GUARDAR.search(text):
+                        _segundo_plano(_aprender_ahora())  # pidió guardar algo: se repasa ya, no a los tres turnos
                 _historial_charla().extend([("sebas", text), ("dolores", dicho)])
                 st.setdefault("para_cerebro", []).extend([("sebas", text), ("dolores", dicho)])
                 del st["para_cerebro"][:-6]  # solo lo último: es contexto, no la conversación entera
@@ -664,6 +745,7 @@ async def start() -> None:
         "turn": TurnAssembler(voice.transcribe_pcm, lambda: detector.in_speech, _on_partial, _on_turn),
     })
     _buscar_repos()  # en cada inicio de sesión: la lista de proyectos se arma sola
+    _state()["vigia"] = asyncio.create_task(_vigia_recordatorios())  # avisa los recordatorios cuando llega la hora
     # Orden: DOLORES_ROOT > el último proyecto que eligió el usuario > el repo desde donde arrancó
     project = None
     try:
@@ -838,6 +920,8 @@ def _explain(e: Exception) -> str:
 async def on_chat_end() -> None:
     """Resume y después cierra las sesiones de Claude Code de cada proyecto de esta conversación."""
     state = cl.user_session.get("state") or {}
+    if vigia := state.get("vigia"):
+        vigia.cancel()
     for thread in state.get("threads", {}).values():
         if thread.brain:
             try:

@@ -44,6 +44,18 @@ _NUEVO_B2 = re.compile(
     rf"^{_REQUEST}(?:agreg[aá]r?|sum[aá]r?|registr[aá]r?|anot[aá]r?|inicializ[aá]r?)\s+(?:la\s+|el\s+)?"
     r"(?:carpeta|repo(?:sitorio)?)\s+(?P<n>\S.*)$", re.I)
 
+# Recordatorios (dolores/recordatorios.py): "recordame mañana a las nueve que llame al médico", "avisame en dos horas…".
+# "Recordá que…" (sin "me") es otra cosa: guardar en la memoria. La fecha y la hora las entiende recordatorios.parsear.
+_RECORDAR = re.compile(
+    rf"^{_REQUEST}(?:record[aá]r?me|avis[aá]r?me|(?:hac[eé]r?|cre[aá]r?|pon[eé]r?|agend[aá]r?|anot[aá]r?|program[aá]r?)"
+    r"(?:me|le)?\s+(?:un\s+)?recordatorio(?:\s+(?:para|de|que))?)\s*(?P<r>.*)$", re.I)
+_RECORDATORIOS_LISTA = re.compile(
+    r"^(?:/recordatorios|.*\b(?:que|cuales)\s+(?:son\s+)?(?:mis\s+)?recordatorios\s+(?:tengo|hay|tenes|tenemos)\b.*"
+    r"|(?:lista(?:me|r)?|decime|mostrame|leeme)\s+(?:mis\s+|los\s+)?recordatorios.*)$", re.I)
+_RECORDATORIOS_BORRAR = re.compile(
+    r"^(?:borra|elimina|cancela|quita|saca)r?(?:me)?\s+(?:todos?\s+)?(?:el\s+|los\s+|mis\s+)?recordatorios?"
+    r"(?:\s+(?:de|del|sobre|que)\s+(?P<f>.+))?$", re.I)
+
 # Borrar un proyecto: "borrá el proyecto X" lo saca del registro (la carpeta queda); si además dice "y sus archivos",
 # "con todo" o "del disco", la carpeta va a la Papelera de Windows (se puede recuperar).
 _BORRAR = re.compile(
@@ -120,7 +132,7 @@ ENROLL_MAX_ANTES = 3
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | new_project | delete_project | restart | undo | open_app | system | lowpower_on | lowpower_off | usage | web_search | live
+    # | new_project | delete_project | reminder | reminders_list | reminders_clear | restart | undo | open_app | system | lowpower_on | lowpower_off | usage | web_search | live
     # | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
@@ -302,6 +314,15 @@ def parse(text: str, pending_approval: bool) -> Intent:
             return Intent("reject")
     if (m := _ENROLL.search(t)) and len(t[:m.start()].split()) <= ENROLL_MAX_ANTES and not re.match(r"no\b", t, re.I):
         return Intent("enroll_voice")  # lo que sigue al comando puede ser largo: es la muestra de la voz
+    if m := _RECORDATORIOS_BORRAR.match(t):
+        return Intent("reminders_clear", (m.group("f") or "").strip())
+    if _RECORDATORIOS_LISTA.match(t):
+        return Intent("reminders_list")
+    if m := _RECORDAR.match(t):
+        resto = m.group("r")
+        base = text.strip().rstrip(".!?¿¡ ")
+        # el resto con sus tildes: fold_accents conserva el largo de cada letra, así que el final de `t` y el de `text` coinciden
+        return Intent("reminder", base[len(base) - len(resto):] if resto else "")
     if m := _BORRAR.match(t):
         return Intent("delete_project", _clean_name(m.group("n")), extra="disco" if m.group("todo") else "")
     if m := _NUEVO_B.match(t) or _NUEVO_B2.match(t):

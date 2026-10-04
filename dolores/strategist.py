@@ -29,7 +29,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import archivos, global_memory, historial, launcher, lowpower, mapa, nuevo_proyecto, pc, quick, selfmod, semantica, usage
+from . import archivos, global_memory, historial, launcher, lowpower, mapa, nuevo_proyecto, pc, quick, recordatorios, selfmod, semantica, usage
 from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
 from .project_manager import (Project, ProjectError, ProjectRegistry, append_error, mark_resolved, read_agents_md,
                                write_section)
@@ -274,7 +274,8 @@ class Brain:
 
     def _options(self) -> ClaudeAgentOptions:
         server = create_sdk_mcp_server(
-            "dolores", tools=[self._contract_tool(), self._memory_tool(), *self._global_memory_tools(), *self._pc_tools()])
+            "dolores", tools=[self._contract_tool(), self._memory_tool(), *self._global_memory_tools(), *self._pc_tools(),
+                                          *self._recordatorio_tools()])
         # Modo bajo consumo: el mismo Claude Code, pero apuntando a la API de MiniMax con el entorno
         # aislado del ejecutor (nunca las credenciales de la suscripción Pro).
         low = lowpower.is_on()
@@ -296,7 +297,9 @@ class Brain:
                            "mcp__dolores__buscar_en_codigo", "mcp__dolores__listar_archivos",
                            "mcp__dolores__buscar_por_significado",
                            "mcp__dolores__pc_abrir", "mcp__dolores__pc_accion", "mcp__dolores__pc_info",
-                           "mcp__dolores__pc_cerrar_app", "mcp__dolores__pc_volumen", "mcp__dolores__pc_ejecutar"],
+                           "mcp__dolores__pc_cerrar_app", "mcp__dolores__pc_volumen", "mcp__dolores__pc_ejecutar",
+                           "mcp__dolores__recordatorio_crear", "mcp__dolores__recordatorios_listar",
+                           "mcp__dolores__recordatorio_borrar"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MINIMAX_MODEL if low else MODEL,
             env=executor_env() if low else {},
@@ -528,6 +531,43 @@ class Brain:
 
         return [remember, buscar_memoria, forget, switch_project, crear_proyecto, borrar_proyecto, run_check_tool, git_commit, restart_self,
                 guardar_resumen, mapa_archivo, leer_archivo, buscar_en_codigo, listar_archivos, buscar_por_significado]
+
+    def _recordatorio_tools(self) -> list:
+        """Recordatorios del dueño (dolores/recordatorios.py): Dolores se los dice sola cuando llega la hora."""
+
+        @tool("recordatorio_crear", (
+            "Guarda un recordatorio para el futuro; Dolores se lo dice al dueño en voz alta cuando llega la hora. "
+            "`cuando` en palabras ('mañana a las 9', 'en dos horas', 'el viernes a las 18:30') o en ISO local "
+            "('2026-10-05T09:00'); `texto` es lo que hay que recordarle."
+        ), {"type": "object", "properties": {"cuando": {"type": "string"}, "texto": {"type": "string"}},
+            "required": ["cuando", "texto"]})
+        async def recordatorio_crear(args: dict) -> dict:
+            from datetime import datetime
+            cuando_txt, texto = str(args.get("cuando", "")).strip(), str(args.get("texto", "")).strip()
+            try:
+                cuando = datetime.fromisoformat(cuando_txt)
+            except ValueError:
+                hecho = recordatorios.parsear(cuando_txt)
+                cuando = hecho[0] if hecho else None
+            if cuando is None or cuando <= datetime.now():
+                return _result("No entendí cuándo, o ya pasó. Pedile fecha y hora.", True)
+            try:
+                recordatorios.crear(cuando, texto)
+            except ValueError as e:
+                return _result(str(e), True)
+            return _result(f"ok: {recordatorios.hablado(cuando)}")
+
+        @tool("recordatorios_listar", "Lista los recordatorios pendientes del dueño.", {"type": "object", "properties": {}})
+        async def recordatorios_listar(args: dict) -> dict:
+            return _result(recordatorios.resumen_para_voz())
+
+        @tool("recordatorio_borrar", (
+            "Borra los recordatorios pendientes que contienen el fragmento dado (todos si viene vacío)."
+        ), {"type": "object", "properties": {"fragmento": {"type": "string"}}})
+        async def recordatorio_borrar(args: dict) -> dict:
+            return _result(f"borrados: {recordatorios.borrar(str(args.get('fragmento', '')))}")
+
+        return [recordatorio_crear, recordatorios_listar, recordatorio_borrar]
 
     def _pc_tools(self) -> list:
         """La PC del dueño (dolores/pc.py): consultas y acciones reversibles sin preguntar; un comando libre queda

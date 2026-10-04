@@ -29,7 +29,7 @@ SECTIONS = {
     "lecciones": "Lecciones técnicas",
     "ejecutor": "Cómo trabajar con MiniMax",
 }
-MAX_PER_SECTION = 12
+MAX_PER_SECTION = 40  # el modo charla aprende del dueño con el tiempo: más lugar para lo suyo
 MAX_CHARS = 200
 _PATHLIKE = re.compile(r"(?:[A-Za-z]:[\\/]|(?:^|\s)[.~]?/[\w.-]+/|\\\\)")
 _lock = threading.Lock()
