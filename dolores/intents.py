@@ -40,7 +40,7 @@ _LOWPOWER_OFF = re.compile(
     r"^(?:/normal|modo\s+(?:de\s+)?(?:consumo\s+)?normal"
     r"|(?:volv[eé]|vuelve|volver|volvamos|regres[aá]|regresa|regresar|pas[aá]|pasa|pasar|"
     r"pon[eé]te|ponete|pon[eé]|poner)\s+(?:al?\s+|el\s+)?modo\s+(?:de\s+)?(?:consumo\s+)?normal"
-    r"|(?:us[aá]|usa|usar|usemos)\s+(?:a\s+)?claude"
+    r"|(?:us[aá]|usa|usar|usemos)\s+(?:a\s+)?claude(?=\s*$)"  # solo si es la frase entera: no "usá Claude para X"
     r"|(?:desactiv[aá]|desactiva|desactivar|desactives|quitale|quitar|sac[aá]|saca|sacar|salis|"
     r"sal[ií]|sali|salir)\s+(?:de[l]?\s+|el\s+|la\s+|los\s+)?(?:modo\s+)?(?:de\s+)?bajo\s+consumo)\b", re.I)
 _LOWPOWER_ON = re.compile(
@@ -51,7 +51,7 @@ _LOWPOWER_ON = re.compile(
     r"pon[eé]|poner|poné)\s+(?:de[l]?\s+|el\s+|la\s+)?(?:modo\s+)?(?:de\s+)?bajo\s+consumo"
     r"|(?:pas[aá]|pasa|pasar|pasemos|cambi[aá]|cambia|cambiar|vamos)\s+(?:a(?:l)?\s+)?(?:el\s+)?modo\s+"
     r"(?:de\s+)?(?:bajo\s+consumo|consumo\s+bajo|ahorro)"
-    r"|(?:us[aá]|usa|usar|usemos)\s+(?:a\s+)?minimax"
+    r"|(?:us[aá]|usa|usar|usemos)\s+(?:a\s+)?minimax(?=\s*$)"  # solo si es la frase entera: no "usá MiniMax para X"
     r"|ahorr[ao]\w*)\b", re.I)
 # El modo se pide hablando, con relleno antes o después ("dale sí sí, dolores... pasa al modo normal"):
 # estas dos buscan la orden en cualquier parte de la frase. Una negación en la misma cláusula
@@ -60,12 +60,10 @@ _LOWPOWER_OFF_ANY = re.compile(
     r"\b(?:pas\w*|vuelv\w*|volv\w*|regres\w*|pon\w*|cambi\w*|vamos)\s+(?:a(?:l)?\s+)?(?:el\s+)?modo\s+"
     r"(?:de\s+)?(?:consumo\s+)?normal\b"
     r"|\b(?:sal\w*|sac\w*|desactiv\w*|quit\w*|apag\w*)\s+(?:d[eé]l?\s+)?(?:el\s+|la\s+)?(?:modo\s+)?"
-    r"(?:de\s+)?bajo\s+consumo\b"
-    r"|\bus\w*\s+(?:a\s+)?claude\b", re.I)
+    r"(?:de\s+)?bajo\s+consumo\b", re.I)  # sin "usar Claude/MiniMax": aparece en frases normales ("¿podés usar MiniMax para investigar?")
 _LOWPOWER_ON_ANY = re.compile(
     r"\b(?:activ\w*|encend\w*|prend\w*|pon\w*|pas\w*|cambi\w*|vamos)\s+(?:a(?:l)?\s+)?(?:el\s+|la\s+)?"
-    r"(?:(?:modo\s+)?(?:de\s+)?(?:bajo\s+consumo|consumo\s+bajo)|modo\s+(?:de\s+)?ahorro)\b"
-    r"|\bus\w*\s+(?:a\s+)?minimax\b", re.I)
+    r"(?:(?:modo\s+)?(?:de\s+)?(?:bajo\s+consumo|consumo\s+bajo)|modo\s+(?:de\s+)?ahorro)\b", re.I)
 _NEGADO = re.compile(r"\bno\b[^.,;!?]{0,25}\b(?:sal|sac|pas|vuelv|volv|pon|activ|cambi|apag|desactiv|us)\w*", re.I)
 _YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|hazlo|ejecutalo|ejecútalo|aprobado)\b", re.I)
 _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)

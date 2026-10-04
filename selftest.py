@@ -175,6 +175,9 @@ def _intents():
         "Hola Dolores, pasa al modo bajo consumo.": ("lowpower_on", ""),
         "Hola, buen día, reiniciate": ("restart", ""),
         "Hola Dolores": ("chat", None),
+        "Puedes usar Minimax para investigarlo?": ("chat", None),
+        "¿Podés usar Claude para revisar esto?": ("chat", None),
+        "usá MiniMax para investigar qué le falta al proyecto": ("chat", None),
         "Grabar mi voz": ("enroll_voice", ""),
         "Grabar mi voz, estoy hablando.": ("enroll_voice", ""),
         "Grabar mi voz. Estoy grabando mi voz para que Dolores me reconozca y nadie más me reemplace.": ("enroll_voice", ""),
@@ -466,11 +469,11 @@ def _umbral_voz():
     from dolores import voice_id
     previo = os.environ.get("DOLORES_VOICE_THRESHOLD")
     try:
-        for valor, esperado in (("0.65", 0.65), ("0", 0.0), ("1", 1.0), ("abc", 0.72), ("1.7", 0.72), ("-0.2", 0.72), ("", 0.72)):
+        for valor, esperado in (("0.65", 0.65), ("0", 0.0), ("1", 1.0), ("abc", voice_id.UMBRAL_POR_DEFECTO), ("1.7", voice_id.UMBRAL_POR_DEFECTO), ("-0.2", voice_id.UMBRAL_POR_DEFECTO), ("", voice_id.UMBRAL_POR_DEFECTO)):
             os.environ["DOLORES_VOICE_THRESHOLD"] = valor
             assert voice_id._umbral() == esperado, (valor, voice_id._umbral())
         os.environ.pop("DOLORES_VOICE_THRESHOLD")
-        assert voice_id._umbral() == 0.72
+        assert voice_id._umbral() == voice_id.UMBRAL_POR_DEFECTO
     finally:
         if previo is None:
             os.environ.pop("DOLORES_VOICE_THRESHOLD", None)

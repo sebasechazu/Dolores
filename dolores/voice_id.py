@@ -13,13 +13,18 @@ import numpy as np
 
 from . import voice
 
+# Medido con la voz del dueño en uso real: 15 turnos entre 0,61 y 0,81, y con 0,72 se rechazaban 4 de 15
+# (0,719, 0,719, 0,675 y 0,612). Un filtro que ignora al dueño una de cada cuatro veces es peor que uno flojo.
+UMBRAL_POR_DEFECTO = 0.60
+
+
 def _umbral() -> float:
     """DOLORES_VOICE_THRESHOLD (0 a 1), si es válida; si no, el valor por defecto. Nunca rompe el arranque."""
     try:
-        valor = float(os.getenv("DOLORES_VOICE_THRESHOLD", "0.72"))
+        valor = float(os.getenv("DOLORES_VOICE_THRESHOLD", str(UMBRAL_POR_DEFECTO)))
     except ValueError:
-        return 0.72
-    return valor if 0.0 <= valor <= 1.0 else 0.72
+        return UMBRAL_POR_DEFECTO
+    return valor if 0.0 <= valor <= 1.0 else UMBRAL_POR_DEFECTO
 
 
 THRESHOLD = _umbral()  # similitud coseno mínima para dar por reconocida la voz (se lee al arrancar)
