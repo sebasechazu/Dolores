@@ -899,6 +899,22 @@ def _documentos_en_local():
     assert documentos.relevantes(texto, "¿De qué trata el documento?", 3000)[0].startswith("Sección 0"), "pregunta general: el comienzo"
     assert documentos.relevantes(texto, "¿Cuál es el color del cielo en Marte?", 3000) == [], "si no habla de eso, nada"
     assert sum(map(len, documentos.relevantes(texto, "Resumime los puntos principales", 1000))) <= 1500
+    # por significado: con vectores, una paráfrasis sin palabras en común encuentra su fragmento; sin parecido, nada
+    import numpy as np
+    from dolores import semantica
+    frags = documentos._fragmentos(texto)
+    vec = np.zeros((len(frags), 3)); vec[:, 0] = 1.0
+    idx21 = next(i for i, f in enumerate(frags) if "Sección 21" in f)
+    vec[idx21] = [0.0, 1.0, 0.0]
+    indice = {"fragmentos": frags, "vectores": vec}
+    consulta = lambda q: np.array([0.0, 1.0, 0.0]) if "irme" in q else np.array([0.0, 0.0, 1.0])
+    original = semantica._embeber
+    semantica._embeber = lambda textos, modelo_nombre=None: np.array([consulta(t) for t in textos])
+    try:
+        assert any("Sección 21" in f for f in documentos.relevantes(texto, "¿cuánto pago si quiero irme antes?", 3000, indice))
+        assert documentos.relevantes(texto, "¿color del cielo en Marte?", 3000, indice) == []
+    finally:
+        semantica._embeber = original
 
 
 @check("datos en vivo: dólar, clima, hora, fecha y GitHub sin IA; se reconocen por voz sin robarle pedidos de trabajo ni de búsqueda")

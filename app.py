@@ -314,7 +314,7 @@ def _contexto_documentos(pregunta: str, presupuesto: int) -> str:
     por_doc = max(600, presupuesto // len(docs))
     partes = []
     for d in docs:
-        fragmentos = documentos.relevantes(d["texto"], pregunta, por_doc)
+        fragmentos = documentos.relevantes(d["texto"], pregunta, por_doc, d.get("indice"))
         if fragmentos:
             nombre = filtro.revisar(d["nombre"]).texto
             partes.append(filtro.marcar(filtro.revisar("\n---\n".join(fragmentos)),
@@ -323,6 +323,14 @@ def _contexto_documentos(pregunta: str, presupuesto: int) -> str:
         nombres = ", ".join(f"«{filtro.revisar(d['nombre']).texto}»" for d in docs)
         partes.append(f"(Hay cargado: {nombres}. Ningún fragmento habla de lo que se pregunta: decí que el documento no lo menciona.)")
     return "\n\n".join(partes)
+
+
+async def _indexar_documento(d: dict) -> None:
+    """Calcula en esta PC los vectores del documento (documentos.indexar_sync) para elegir fragmentos por significado."""
+    if os.getenv("DOLORES_NO_WARMUP"):
+        return
+    d["indice"] = await asyncio.to_thread(documentos.indexar_sync, d["texto"])
+    print(f"[documento] {d['nombre']!r}: " + ("indexado por significado" if d["indice"] else "solo por palabras"), flush=True)
 
 
 async def _leer_documentos(docs: list, hablar: bool = True) -> None:
@@ -359,6 +367,8 @@ async def _leer_documentos(docs: list, hablar: bool = True) -> None:
             lista = st.setdefault("documentos", [])
             lista.extend(nuevos)
             del lista[:-MAX_DOCUMENTOS]
+            for d in nuevos:  # los vectores se calculan en segundo plano: mientras tanto, se busca por palabras
+                asyncio.create_task(_indexar_documento(d))
             hablado = (f"Leí {_NOMBRE_TIPO.get(tipos[0], 'el documento')}. Preguntame lo que quieras sobre él."
                        if len(nuevos) == 1 else f"Leí {len(nuevos)} documentos. Preguntame lo que quieras sobre ellos.")
         if hablar and hablado:

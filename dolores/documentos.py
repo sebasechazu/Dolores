@@ -257,11 +257,46 @@ def _terminos(texto: str) -> list[str]:
     return [p for p in _normalizar(texto).split() if len(p) >= 3 and p not in _VACIAS]
 
 
-def relevantes(texto: str, pregunta: str, presupuesto: int = 3000) -> list[str]:
+UMBRAL_SIMILITUD = 0.30  # medido: lo que responde la pregunta da 0.38-0.64; lo que no habla de eso, 0.05 o menos
+RELATIVO_SIMILITUD = 0.75  # y se queda con lo que llega al 75 % del mejor, para no arrastrar fragmentos flojos
+
+
+def indexar_sync(texto: str) -> dict | None:
+    """Los vectores de los fragmentos del documento (en esta PC, dolores/semantica.py), para elegir por significado.
+
+    None si no hay con qué calcularlos: `relevantes` sigue funcionando solo con palabras. Tarda unos segundos por
+    cada 30 fragmentos, así que se llama en segundo plano al subir el documento, no al preguntar."""
+    from . import semantica
+    fragmentos = _fragmentos(texto)
+    if not fragmentos or not semantica.disponible():
+        return None
+    try:
+        return {"fragmentos": fragmentos, "vectores": semantica._embeber(fragmentos)}
+    except Exception:  # noqa: BLE001 — sin modelo descargado o sin memoria: queda la búsqueda por palabras
+        return None
+
+
+def _por_significado(indice: dict, pregunta: str) -> dict[int, float]:
+    """{posición del fragmento: similitud} de los que responden la pregunta (vacío si ninguno)."""
+    from . import semantica
+    try:
+        sim = indice["vectores"] @ semantica._embeber([pregunta])[0]
+    except Exception:  # noqa: BLE001
+        return {}
+    mejor = float(sim.max()) if len(sim) else 0.0
+    if mejor < UMBRAL_SIMILITUD:
+        return {}
+    corte = max(UMBRAL_SIMILITUD, mejor * RELATIVO_SIMILITUD)
+    return {int(i): float(sim[i]) for i in range(len(sim)) if sim[i] >= corte}
+
+
+def relevantes(texto: str, pregunta: str, presupuesto: int = 3000, indice: dict | None = None) -> list[str]:
     """Los fragmentos del documento que más se parecen a la pregunta, en el orden en que aparecen, hasta `presupuesto`
-    caracteres. Puntaje por términos compartidos con peso por rareza (como BM25, sin su afinación). Una pregunta
-    general ("de qué trata") sin términos propios devuelve el comienzo. Si la pregunta tiene términos y ninguno
-    aparece, no devuelve nada: ese documento no habla de eso."""
+    caracteres. Puntaje por términos compartidos con peso por rareza (como BM25, sin su afinación) y, si hay
+    `indice` (ver indexar_sync), también por significado: se fusionan por rango, así una paráfrasis sin ninguna
+    palabra en común igual encuentra su fragmento. Una pregunta general ("de qué trata") sin términos propios
+    devuelve el comienzo. Si ni las palabras ni el significado encuentran nada, no devuelve nada: ese documento no
+    habla de eso."""
     fragmentos = _fragmentos(texto)
     if not fragmentos:
         return []
@@ -281,10 +316,18 @@ def relevantes(texto: str, pregunta: str, presupuesto: int = 3000) -> list[str]:
     for i, toks in enumerate(tokens):
         p = sum((1 + math.log(toks.count(t))) * math.log(1 + n / (1 + df[t])) for t in buscados if t in toks)
         puntajes.append((p, i))
+    lexico = [i for p, i in sorted(puntajes, reverse=True) if p > 0]
+    significado = []
+    if indice and len(indice.get("fragmentos", ())) == n:
+        sim = _por_significado(indice, pregunta)
+        significado = sorted(sim, key=lambda i: -sim[i])
+    # fusión por rango recíproco: lo que las dos búsquedas ponen arriba va primero
+    fusion: dict[int, float] = {}
+    for lista in (lexico, significado):
+        for rango, i in enumerate(lista):
+            fusion[i] = fusion.get(i, 0.0) + 1 / (60 + rango)
     elegidos_idx, usados = [], 0
-    for p, i in sorted(puntajes, reverse=True):
-        if p <= 0:
-            break
+    for i in sorted(fusion, key=lambda j: -fusion[j]):
         if usados + len(fragmentos[i]) > presupuesto and elegidos_idx:
             continue
         elegidos_idx.append(i)
