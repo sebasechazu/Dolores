@@ -10,3 +10,4 @@ torch  # lo usa resemblyzer
 librosa  # lo usa resemblyzer
 scipy  # lo usa resemblyzer
 rapidocr  # OCR local de imágenes (dolores/vision.py); el modelo latino (7,5 MB) se descarga la primera vez y después funciona sin internet
+trafilatura  # dolores/pagina.py: baja una página y se queda con el artículo, sin menús ni publicidad

@@ -119,15 +119,15 @@ def strip_leading(text: str) -> str:
 
 # Buscar en internet. Exige nombrar internet/la web/google: "buscá el error en el código" o "investigá a fondo el
 # fallo" son trabajo sobre el proyecto y los atiende el cerebro. Va a MiniMax salvo "a fondo", "con Claude" o una
-# URL (abrir páginas solo lo hace Claude).
+# URL (las páginas las baja y limpia el código; MiniMax solo las resume).
 _BUSCAR = r"(?:busca(?:me)?|buscar|investiga(?:me)?|investigar|averigua(?:me)?|averiguar|googlea(?:me)?|googlear)"
 _WEB = r"(?:internet|la\s+web|google|la\s+red|linea|online)"
 _WEB_ANTES = re.compile(rf"^{_BUSCAR}\s+(?:\S+\s+){{0,4}}?(?:en|por|a\s+traves\s+de)\s+{_WEB}\b[\s,:]*"
                         rf"(?:(?:sobre|acerca\s+de)\s+)?(?P<q>.+)$", re.I)
 _WEB_DESPUES = re.compile(rf"^{_BUSCAR}\s+(?P<q>.+?)\s+(?:en|por)\s+{_WEB}(?P<r>(?:\s+\S+){{0,4}})$", re.I)
 _WEB_DICE = re.compile(rf"^(?:que\s+dice|que\s+hay\s+en|que\s+se\s+sabe\s+en)\s+{_WEB}\s+(?:sobre|de|acerca\s+de)\s+(?P<q>.+)$", re.I)
-_WEB_URL = re.compile(r"^(?:lee|leer|abri|abre|resumi|resume|mira)\w*\s+(?:esta\s+|la\s+)?"
-                      r"(?:pagina|web|link|enlace|url|nota|articulo)?\s*(?P<q>https?://\S+.*)$", re.I)
+_WEB_URL = re.compile(r"^(?:lee|leer|abri|abre|resumi|resume|mira)\w*\s+(?:(?:esta|este|la|el)\s+)?"
+                      r"(?:pagina|web|link|enlace|url|nota|articulo|sitio|noticia)?\s*(?P<q>https?://\S+.*)$", re.I)
 _MOTOR_CLAUDE = re.compile(r"\b(?:a\s+fondo|con\s+(?:claude|cloud)|en\s+profundidad)\b", re.I)
 _MOTOR_MINIMAX = re.compile(r"\bcon\s+minimax\b", re.I)
 
@@ -151,9 +151,9 @@ def _web(t: str, text: str) -> tuple[str, str] | None:
             break
     else:
         return None
-    motor = "claude" if (_MOTOR_CLAUDE.search(t) or patron is _WEB_URL) else "minimax"
-    if _MOTOR_MINIMAX.search(t):
-        motor = "minimax" if patron is not _WEB_URL else "claude"
+    # Una URL también va a MiniMax: la página se baja y se limpia en esta PC (dolores/pagina.py) y MiniMax solo la
+    # resume. Claude queda para "a fondo" o "con Claude".
+    motor = "minimax" if _MOTOR_MINIMAX.search(t) else "claude" if _MOTOR_CLAUDE.search(t) else "minimax"
     consulta = _MOTOR_MINIMAX.sub(" ", _MOTOR_CLAUDE.sub(" ", consulta))
     consulta = re.sub(r"\s+", " ", consulta).strip(" ,.;:¿?¡!")
     return (consulta, motor) if consulta else None

@@ -91,6 +91,9 @@ ESCUCHAR → ENTENDER → (preguntar si es ambiguo) → PLANIFICAR → CONTRATO 
   verificable. El resultado de la herramienta es el reporte del Ejecutor + validación.
 - `write_memory` — escribe en `agents.md` del proyecto activo, solo en las secciones
   `profile`, `directive` y `memory`. El backend gestiona `errors` y `handoff` automáticamente.
+- `mapa_archivo` — el mapa de un archivo (funciones, clases, secciones y sus líneas) a una fracción del costo. **Usalo
+  antes de `Read` en cualquier archivo de más de unas 100 líneas**, y después leé solo el rango que necesitás con
+  `offset` y `limit`: un archivo entero de 600 líneas son miles de fichas; su mapa, unos cientos.
 - `Read`, `Glob`, `Grep` — para mirar el código antes de planificar. Solo lectura: los cambios
   van siempre por contrato a MiniMax.
 - `run_check` — vos probás: git status/log/diff, tests, lint, build. **Para preguntas y

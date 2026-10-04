@@ -29,7 +29,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import global_memory, historial, lowpower, quick, selfmod, usage
+from . import global_memory, historial, lowpower, mapa, quick, selfmod, usage
 from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
 from .project_manager import Project, ProjectError, ProjectRegistry, append_error, read_agents_md, write_section
 
@@ -73,6 +73,13 @@ RESUMEN_SCHEMA = {
         "resumen": {"type": "string", "description": "Resumen de hasta cinco líneas en español."},
     },
     "required": ["resumen"],
+}
+MAPA_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "path": {"type": "string", "description": "Ruta del archivo, relativa a la raíz del proyecto."},
+    },
+    "required": ["path"],
 }
 SEARCH_SCHEMA = {
     "type": "object",
@@ -248,7 +255,7 @@ class Brain:
                            "mcp__dolores__remember", "mcp__dolores__buscar_memoria",
                            "mcp__dolores__forget", "mcp__dolores__switch_project",
                            "mcp__dolores__run_check", "mcp__dolores__git_commit", "mcp__dolores__restart_self",
-                           "mcp__dolores__guardar_resumen"],
+                           "mcp__dolores__guardar_resumen", "mcp__dolores__mapa_archivo"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MINIMAX_MODEL if low else MODEL,
             env=executor_env() if low else {},
@@ -406,8 +413,20 @@ class Brain:
         async def guardar_resumen(args: dict) -> dict:
             return _result(historial.append(self.project.project_id, str(args.get("resumen", ""))))
 
+        @tool("mapa_archivo", (
+            "Devuelve el MAPA de un archivo del proyecto: sus funciones, clases, secciones o títulos con el rango de "
+            "líneas de cada uno, sin el contenido. Usalo ANTES de Read en cualquier archivo de más de unas 100 líneas: "
+            "cuesta una fracción de las fichas, y después leés solo el rango que necesitás con offset y limit."
+        ), MAPA_SCHEMA)
+        async def mapa_archivo(args: dict) -> dict:
+            try:  # resolve_inside rechaza rutas absolutas, "..", y enlaces que escapen de la raíz del proyecto
+                ruta = self.project.resolve_inside(str(args.get("path", "")))
+            except (ProjectError, OSError) as e:
+                return _result(f"project_error: {e}", True)
+            return _result(await asyncio.to_thread(mapa.mapa, ruta))
+
         return [remember, buscar_memoria, forget, switch_project, run_check_tool, git_commit, restart_self,
-                guardar_resumen]
+                guardar_resumen, mapa_archivo]
 
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)
