@@ -70,6 +70,8 @@ class TurnAssembler:
         if text:
             self.parts[seq] = text
             await self.on_partial(self.text)
+        else:
+            self.audio.pop(seq, None)  # ruido o silencio: su audio bajaría el puntaje de la verificación de voz
         self._schedule()
 
     def _schedule(self) -> None:

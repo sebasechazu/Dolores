@@ -514,6 +514,37 @@ def _ahorro():
     assert charla.contexto_proyecto(None) == ""
 
 
+@check("voz: el ruido transcripto (otros alfabetos, anotaciones de sonido) se limpia sin tocar el español")
+def _ruido_transcripto():
+    from dolores.voice import limpiar_transcripcion as limpiar
+    casos = {
+        "Pasa al modo bajo consumo. 原告说。 哎哟": "Pasa al modo bajo consumo.",
+        "Hey. Sí. [coughing] Sí, dolores, la conchela ahora.": "Hey. Sí. Sí, dolores, la conchela ahora.",
+        "रनीस याते": "", "Привет мир": "", "[coughing]": "", "(música)": "", "…": "", "": "",
+        "Hola, ¿cómo estás?": "Hola, ¿cómo estás?", "Quiero 3 cosas: uno, dos y tres.": "Quiero 3 cosas: uno, dos y tres.",
+        "¿Me escuchás? 你好": "¿Me escuchás?", "Yeah.": "Yeah.", "ñandú, canción, güemes": "ñandú, canción, güemes",
+    }
+    for entra, sale in casos.items():
+        assert limpiar(entra) == sale, (entra, limpiar(entra), sale)
+    # el audio de un fragmento que era solo ruido no cuenta para verificar quién habló
+    import asyncio
+    from dolores.turns import TurnAssembler
+
+    async def transcribir(pcm):
+        return "" if pcm == b"ruido" else "hola"
+
+    async def nada(*a):
+        return None
+
+    async def probar():
+        turno = TurnAssembler(transcribir, lambda: False, nada, nada, grace=0.01, grace_incomplete=0.01)
+        await turno._transcribe(0, b"ruido")
+        await turno._transcribe(1, b"voz")
+        assert turno.raw == b"voz", turno.raw
+        turno.timer and turno.timer.cancel()
+    asyncio.run(probar())
+
+
 @check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
 def _umbral_voz():
     from dolores import voice_id

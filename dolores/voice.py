@@ -43,6 +43,25 @@ _HALLUCINATIONS = re.compile(
 )
 
 
+# Anotaciones de sonido que el reconocedor mete entre corchetes o paréntesis: "[coughing]", "(música)", "[Aplausos]"
+_ANOTACION = re.compile(r"\[[^\]]*\]|\([^)]*\)")
+# Alfabetos que no son el de un hablante de español: con ruido de fondo el reconocedor "oye" chino, hindi, ruso...
+_OTRO_ALFABETO = ("CJK", "HIRAGANA", "KATAKANA", "HANGUL", "DEVANAGARI", "CYRILLIC", "ARABIC", "HEBREW", "THAI",
+                  "BENGALI", "TAMIL", "GREEK", "ARMENIAN", "GEORGIAN")
+
+
+def limpiar_transcripcion(texto: str) -> str:
+    """Saca de lo transcripto lo que no lo dijo una persona hablando español: anotaciones de sonido y texto en
+    otros alfabetos. "Pasa al modo bajo consumo. 原告说。 哎哟" queda "Pasa al modo bajo consumo."; un fragmento que
+    era solo ruido ("रनीस याते", "[coughing]") queda vacío y se descarta. Lo que sí es latino no se toca."""
+    texto = _ANOTACION.sub(" ", texto or "")
+    limpio = "".join(c for c in texto
+                     if not (c.isalpha() and any(n in unicodedata.name(c, "") for n in _OTRO_ALFABETO))
+                     and not unicodedata.name(c, "").startswith(("IDEOGRAPHIC", "FULLWIDTH", "CJK")))
+    limpio = re.sub(r"\s+", " ", limpio).strip(" 	")
+    return limpio if re.search(r"[A-Za-zÀ-ÿ0-9]", limpio) else ""
+
+
 def _model() -> WhisperModel:
     global _whisper
     if _whisper is None:
@@ -162,7 +181,7 @@ async def transcribe_pcm(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> str:
     if text is None:
         text = await asyncio.to_thread(_whisper_stt, audio)
     _debug_voz(audio, text)
-    return "" if _HALLUCINATIONS.search(text) else text
+    return "" if _HALLUCINATIONS.search(text) else limpiar_transcripcion(text)
 
 
 _DEBUG_DIR = Path.home() / ".dolores"
