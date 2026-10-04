@@ -22,7 +22,7 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import (charla, chatlog, documentos, filtro, intents, launcher, lowpower, quick, selfmod, semantica, usage, vision,
+from dolores import (charla, chatlog, documentos, filtro, intents, launcher, lowpower, nuevo_proyecto, quick, selfmod, semantica, usage, vision,
                      vivo, voice, voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
@@ -529,6 +529,22 @@ async def handle(text: str, speak: bool) -> None:
             if not consulta:
                 return await say("¿Qué querés que busque en internet?", speak)
             return await _buscar_en_la_web(consulta, intent.motor, speak)
+
+        if intent.kind == "new_project":  # carpeta nueva (o una existente) + git + agents.md + registro, y queda activo
+            if not intent.arg:
+                return await say("¿Cómo se llama el proyecto? Decime: creá el proyecto llamado, y el nombre.", speak)
+            try:
+                nuevo, frase = await asyncio.to_thread(nuevo_proyecto.crear, registry, intent.arg)
+            except (ValueError, OSError) as e:
+                return await say(str(e) or "No pude crear el proyecto.", speak)
+            _activate(nuevo)
+            return await say(frase, speak)
+
+        if intent.kind == "delete_project":  # saca el proyecto del registro; con "y sus archivos", la carpeta va a la Papelera
+            frase = await asyncio.to_thread(nuevo_proyecto.borrar, registry, intent.arg, intent.extra == "disco")
+            if project and project.project_id not in registry.all():
+                _activate(registry.resolve("dolores"))  # se borró el activo: vuelve a Dolores
+            return await say(frase, speak)
 
         if intent.kind in ("open_app", "system"):  # abrir programas y tocar el sistema: sin modelo y sin pedir permiso
             hacer = launcher.abrir if intent.kind == "open_app" else launcher.accion_sistema

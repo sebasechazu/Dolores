@@ -88,6 +88,12 @@ class ProjectRegistry:
         self.save()
         return Project(pid, root)
 
+    def unregister(self, project_id: str) -> None:
+        """Saca un proyecto del registro. No toca el disco."""
+        if project_id in self._data:
+            del self._data[project_id]
+            self.save()
+
     def scan(self, roots: list[Path]) -> list[str]:
         """Registra los repos (carpetas con .git) que viven en `roots`, hasta SCAN_DEPTH niveles.
 

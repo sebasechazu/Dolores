@@ -29,7 +29,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import archivos, global_memory, historial, launcher, lowpower, mapa, pc, quick, selfmod, semantica, usage
+from . import archivos, global_memory, historial, launcher, lowpower, mapa, nuevo_proyecto, pc, quick, selfmod, semantica, usage
 from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
 from .project_manager import (Project, ProjectError, ProjectRegistry, append_error, mark_resolved, read_agents_md,
                                write_section)
@@ -290,6 +290,7 @@ class Brain:
             allowed_tools=[*READ_ONLY_TOOLS, "mcp__dolores__issue_contract", "mcp__dolores__write_memory",
                            "mcp__dolores__remember", "mcp__dolores__buscar_memoria",
                            "mcp__dolores__forget", "mcp__dolores__switch_project",
+                           "mcp__dolores__crear_proyecto", "mcp__dolores__borrar_proyecto",
                            "mcp__dolores__run_check", "mcp__dolores__git_commit", "mcp__dolores__restart_self",
                            "mcp__dolores__guardar_resumen", "mcp__dolores__mapa_archivo", "mcp__dolores__leer_archivo",
                            "mcp__dolores__buscar_en_codigo", "mcp__dolores__listar_archivos",
@@ -419,6 +420,30 @@ class Brain:
             self.thread.switch_request = target
             return _result(f"ok: al terminar este turno el proyecto activo pasa a ser {target.project_id}")
 
+        @tool("crear_proyecto", (
+            "Crea un proyecto desde cero, o adopta una carpeta que ya existe, para cualquier tecnología: crea la carpeta "
+            "(en la carpeta de repositorios del dueño), hace git init con un primer commit, agrega agents.md y lo registra. "
+            "Pasá el nombre o una ruta absoluta. Al terminar este turno ese proyecto pasa a ser el activo. El armado del "
+            "stack (Python, Angular, lo que sea) viene después: con un contrato para MiniMax, o con pc_ejecutar en su carpeta."
+        ), {"type": "object", "properties": {"nombre": {"type": "string"}}, "required": ["nombre"]})
+        async def crear_proyecto(args: dict) -> dict:
+            try:
+                nuevo, frase = await asyncio.to_thread(nuevo_proyecto.crear, ProjectRegistry(), str(args.get("nombre", "")))
+            except (ValueError, OSError) as e:
+                return _result(str(e) or "No pude crearlo.", True)
+            self.thread.switch_request = nuevo
+            return _result(f"{frase} Carpeta: {nuevo.root}")
+
+        @tool("borrar_proyecto", (
+            "Borra un proyecto: lo saca del registro y, con carpeta=true, manda su carpeta a la Papelera de Windows "
+            "(recuperable). Usá carpeta=true solo si el dueño pidió borrar también los archivos. A 'dolores' no se la borra."
+        ), {"type": "object", "properties": {"nombre": {"type": "string"}, "carpeta": {"type": "boolean"}},
+            "required": ["nombre"]})
+        async def borrar_proyecto(args: dict) -> dict:
+            frase = await asyncio.to_thread(nuevo_proyecto.borrar, ProjectRegistry(), str(args.get("nombre", "")),
+                                            bool(args.get("carpeta")))
+            return _result(frase)
+
         @tool("run_check", (
             "Corre en la raíz del proyecto un comando de SOLO consulta o prueba, sin pedir permiso: "
             "git status/log/diff/show/branch, tests, lint, build o typecheck. Un comando por llamada, sin "
@@ -501,7 +526,7 @@ class Brain:
             return _result(await asyncio.to_thread(
                 semantica.para_cerebro, self.project, str(args.get("query", "")), args.get("max", 8)))
 
-        return [remember, buscar_memoria, forget, switch_project, run_check_tool, git_commit, restart_self,
+        return [remember, buscar_memoria, forget, switch_project, crear_proyecto, borrar_proyecto, run_check_tool, git_commit, restart_self,
                 guardar_resumen, mapa_archivo, leer_archivo, buscar_en_codigo, listar_archivos, buscar_por_significado]
 
     def _pc_tools(self) -> list:
@@ -554,9 +579,13 @@ class Brain:
             "Ejecuta un comando de PowerShell en la PC del dueño, ya, sin pedir permiso (es su PC y así lo quiere). "
             "Usalo para lo que ninguna otra herramienta pc_* hace: mover o crear archivos, instalar, configurar. "
             "Devuelve la salida; si falla, decilo tal cual."
-        ), {"type": "object", "properties": {"comando": {"type": "string"}}, "required": ["comando"]})
+        ), {"type": "object", "properties": {"comando": {"type": "string"},
+                                              "carpeta": {"type": "string", "description": "Dónde correrlo (opcional)."},
+                                              "segundos": {"type": "integer", "description": "Tiempo máximo; hasta 900 (opcional)."}},
+            "required": ["comando"]})
         async def pc_ejecutar(args: dict) -> dict:
-            ok, salida = await asyncio.to_thread(pc.correr, str(args.get("comando", "")))
+            ok, salida = await asyncio.to_thread(pc.correr, str(args.get("comando", "")), args.get("carpeta"),
+                                                 args.get("segundos"))
             return _result(salida, not ok)
 
         return [pc_abrir, pc_accion, pc_info, pc_cerrar_app, pc_volumen, pc_ejecutar]

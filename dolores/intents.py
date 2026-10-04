@@ -28,6 +28,30 @@ _LEADING = re.compile(
     r"bueno|ok(?:ey)?|eh+|ah+|mm+|che|a\s+ver|por\s+favor|porfa)[\s,]+)+", re.I)
 _REQUEST = r"(?:(?:quiero|necesito)\s+que\s+|pod[eé]s\s+|puedes\s+|vas\s+a\s+)?(?:te\s+)?"
 
+# Crear un proyecto o adoptar una carpeta como proyecto (dolores/nuevo_proyecto.py). Dos formas:
+#   "creá un proyecto (nuevo) llamado X" / "nuevo proyecto X" / "inicializá el proyecto X"
+#   "agregá la carpeta X como proyecto" / "usá la carpeta X como proyecto" / "convertí X en proyecto"
+_NUEVO_A = re.compile(
+    rf"^{_REQUEST}(?:cre[aá]r?|crea|cre[eé]s?|nuev[oa]|inicializ[aá]r?|arm[aá]r?|gener[aá]r?|empez[aá]r?|empieces|"
+    r"hac[eé]r?|hagas)\s+(?:un\s+|el\s+|otro\s+)?(?:nuevo\s+)?proyecto(?:\s+nuevo)?"
+    r"(?:\s+(?:que\s+se\s+llame|llamado|de\s+nombre|se\s+llama|con\s+el\s+nombre(?:\s+de)?|para))?\s*(?P<n>\S.*)?$", re.I)
+_NUEVO_B = re.compile(
+    rf"^{_REQUEST}(?:agreg[aá]r?|agregues|sum[aá]r?|registr[aá]r?|anot[aá]r?|tom[aá]r?|us[aá]r?|usemos|convert[ií]r?|"
+    r"pon[eé]r?|ten[eé]r?|inicializ[aá]r?|hac[eé]r?)(?:le|lo|la)?\s+(?:a\s+)?(?:la\s+|el\s+|esa\s+|esta\s+)?"
+    r"(?:carpeta\s+|directorio\s+|repo(?:sitorio)?\s+)?(?P<n>.+?)\s+(?:como\s+(?:un\s+)?proyecto|en\s+(?:un\s+)?proyecto|"
+    r"como\s+repo(?:sitorio)?)$", re.I)
+_NUEVO_B2 = re.compile(
+    rf"^{_REQUEST}(?:agreg[aá]r?|sum[aá]r?|registr[aá]r?|anot[aá]r?|inicializ[aá]r?)\s+(?:la\s+|el\s+)?"
+    r"(?:carpeta|repo(?:sitorio)?)\s+(?P<n>\S.*)$", re.I)
+
+# Borrar un proyecto: "borrá el proyecto X" lo saca del registro (la carpeta queda); si además dice "y sus archivos",
+# "con todo" o "del disco", la carpeta va a la Papelera de Windows (se puede recuperar).
+_BORRAR = re.compile(
+    rf"^{_REQUEST}(?:borr[aá]r?|borres|elimin[aá]r?|elimines|quit[aá]r?|quites|sac[aá]r?|saques|descart[aá]r?)"
+    r"(?:le|lo|la)?\s+(?:a\s+)?(?:el\s+|la\s+)?(?:proyecto|carpeta|repo(?:sitorio)?)\s+(?P<n>\S.*?)"
+    r"(?P<todo>\s+(?:y\s+(?:sus\s+archivos|todo|la\s+carpeta|los\s+archivos)|con\s+(?:todo|sus\s+archivos|archivos)|"
+    r"del\s+disco|de\s+la\s+(?:pc|compu|computadora)|de\s+verdad|definitivamente|para\s+siempre))?$", re.I)
+
 _SWITCH_EXPLICIT = re.compile(rf"^(?:/project\s+(?P<a>.+)|{_REQUEST}{_GO}\b.*?\bproyecto\s+(?P<b>.+))$", re.I)
 _SWITCH_PATH = re.compile(rf"^{_REQUEST}{_GO}\s+(?:a|al|en|el)?\s*(?P<c>[A-Za-z]:[\\/].+|/.+)$", re.I)
 _SWITCH_MAYBE = re.compile(rf"^{_REQUEST}{_GO}\s+(?:a\s+la|a|al|en|el|la)\s+(?P<d>.+)$", re.I)
@@ -96,7 +120,7 @@ ENROLL_MAX_ANTES = 3
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | restart | undo | open_app | system | lowpower_on | lowpower_off | usage | web_search | live
+    # | new_project | delete_project | restart | undo | open_app | system | lowpower_on | lowpower_off | usage | web_search | live
     # | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
@@ -278,6 +302,12 @@ def parse(text: str, pending_approval: bool) -> Intent:
             return Intent("reject")
     if (m := _ENROLL.search(t)) and len(t[:m.start()].split()) <= ENROLL_MAX_ANTES and not re.match(r"no\b", t, re.I):
         return Intent("enroll_voice")  # lo que sigue al comando puede ser largo: es la muestra de la voz
+    if m := _BORRAR.match(t):
+        return Intent("delete_project", _clean_name(m.group("n")), extra="disco" if m.group("todo") else "")
+    if m := _NUEVO_B.match(t) or _NUEVO_B2.match(t):
+        return Intent("new_project", _clean_name(m.group("n")))
+    if m := _NUEVO_A.match(t):
+        return Intent("new_project", _clean_name(m.group("n") or ""))
     if m := _SWITCH_EXPLICIT.match(t) or _SWITCH_PATH.match(t):
         return Intent("switch", _clean_name(next(g for g in m.groups() if g)))
     if _RESTART.match(t):

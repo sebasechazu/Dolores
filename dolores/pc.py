@@ -35,7 +35,8 @@ INFO = {
 }
 
 
-def _ps(script: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+def _ps(script: str, env_extra: dict[str, str] | None = None, cwd: str | None = None,
+        timeout: int = TIMEOUT_S) -> subprocess.CompletedProcess:
     """PowerShell sin ventana, UTF-8, con tiempo máximo. El texto del dueño nunca va dentro de `script` salvo en
     ejecutar(): lo demás viaja por variables de entorno."""
     entorno = {**os.environ, **(env_extra or {})}
@@ -45,8 +46,8 @@ def _ps(script: str, env_extra: dict[str, str] | None = None) -> subprocess.Comp
         r = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command",
              "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script],
-            stdin=subprocess.DEVNULL, stdout=salida, stderr=subprocess.STDOUT, timeout=TIMEOUT_S, env=entorno,
-            cwd=str(Path.home()), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            stdin=subprocess.DEVNULL, stdout=salida, stderr=subprocess.STDOUT, timeout=timeout, env=entorno,
+            cwd=cwd or str(Path.home()), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         salida.seek(0)
         texto = salida.read().decode("utf-8", errors="replace")
     return subprocess.CompletedProcess(r.args, r.returncode, texto, "")
@@ -85,18 +86,20 @@ def cerrar_app(nombre: str) -> launcher.Apertura:
                              "Listo, lo cerré." if cuantas.isdigit() and int(cuantas) > 0 else "No lo veo abierto.")
 
 
-def correr(comando: str) -> tuple[bool, str]:
+def correr(comando: str, carpeta: str | None = None, segundos: int | None = None) -> tuple[bool, str]:
     """Corre un comando de PowerShell tal cual, sin pedir permiso ni filtrar el comando. Se anota en logs/pc.log.
     Devuelve (salió bien, salida ya filtrada para el cerebro)."""
     c = (comando or "").strip()
     if not c:
         return False, "comando vacío"
     try:
-        r = _ps(c)
+        espera = max(5, min(900, int(segundos or TIMEOUT_S)))  # instalar o armar un proyecto puede tardar minutos
+        donde = str(Path(carpeta).expanduser()) if carpeta and Path(carpeta).expanduser().is_dir() else None
+        r = _ps(c, cwd=donde, timeout=espera)
         ok, salida = r.returncode == 0, (r.stdout + r.stderr).strip()
     except subprocess.TimeoutExpired:
-        ok, salida = False, f"tardó más de {TIMEOUT_S} segundos"
-    except OSError as e:
+        ok, salida = False, f"tardó más de {espera} segundos"
+    except (OSError, ValueError) as e:
         ok, salida = False, type(e).__name__
     try:
         LOG.parent.mkdir(exist_ok=True)
