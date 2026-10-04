@@ -12,6 +12,11 @@ def test_switch_por_ruta():
     assert parse("abrime C:/code/x", False) == Intent("switch", "C:/code/x")
 
 
+def test_switch_maybe():
+    # "vamos a <nombre>" no dice "proyecto" ni trae ruta: queda como switch_maybe.
+    assert parse("vamos a facturas", False) == Intent("switch_maybe", "facturas")
+
+
 def test_restart():
     assert parse("reiniciate", False) == Intent("restart")
 
@@ -33,6 +38,16 @@ def test_lowpower_off():
     assert parse("vuelve al modo normal", False) == Intent("lowpower_off")
 
 
+def test_lowpower_on_any():
+    # La orden no abre la frase ("dale activa el modo bajo consumo porfa"): igual es lowpower_on.
+    assert parse("dale activa el modo bajo consumo porfa", False) == Intent("lowpower_on")
+
+
+def test_lowpower_off_any():
+    # "bueno," es muletilla inicial: se saca antes de decidir.
+    assert parse("bueno, pasa al modo normal", False) == Intent("lowpower_off")
+
+
 def test_negacion_anula_la_orden_de_modo():
     texto = "no quiero que salgas del bajo consumo"
     assert parse(texto, False) == Intent("chat", texto)
@@ -40,6 +55,12 @@ def test_negacion_anula_la_orden_de_modo():
 
 def test_enroll_voice():
     assert parse("grabame mi voz", False) == Intent("enroll_voice")
+
+
+def test_enroll_con_no_antes():
+    # Un "no" al principio anula el enrolado: la frase cae en chat con su texto original.
+    texto = "no quiero grabar mi voz"
+    assert parse(texto, False) == Intent("chat", texto)
 
 
 def test_where():

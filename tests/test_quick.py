@@ -20,6 +20,13 @@ def test_frases_cortas_devuelven_su_quick(frase, nombre):
     assert quick.name == nombre
 
 
+def test_build_matchea_por_nombre_sin_depender_del_comando_del_proyecto():
+    # match() solo mira la frase: el comando del proyecto (que puede no existir) es otro tema.
+    quick = match("corre el build")
+    assert quick is not None, "'corre el build' no matcheó ningún Quick"
+    assert quick.name == "build"
+
+
 def test_frase_larga_y_compuesta_no_es_quick():
     # 10 palabras (> 8) y conector compuesto ('y'): va a Dolores, no a un comando rápido.
     assert match("corre los tests y despues avisame que paso con todo") is None
