@@ -87,3 +87,23 @@ def test_fallback_chat():
 def test_fold_accents_conserva_la_enie():
     # La ñ nunca se toca; la á solo pierde la tilde. No se agregan letras que no estaban.
     assert fold_accents("mañana reiniáte") == "mañana reiniate"
+
+
+def test_sistema_y_abrir():
+    for dicho, accion in (("pausá la música", "play"), ("siguiente canción", "siguiente"), ("subí el volumen", "vol_subir"),
+                          ("bajá el volumen", "vol_bajar"), ("silenciá", "mute"), ("bloqueá la pc", "bloquear"),
+                          ("sacá una captura de pantalla", "captura")):
+        assert parse(dicho, False) == Intent("system", accion), dicho
+    assert parse("Abre Chrome.", False) == Intent("open_app", "app:chrome")
+    assert parse("abrí el VS Code", False) == Intent("open_app", "app:vscode")
+    assert parse("pausa un momento mientras te explico el proyecto", False).kind == "chat"
+    assert parse("abre el proyecto facturas", False) == Intent("switch", "facturas")
+
+
+def test_apagar_suspender_piden_confirmacion():
+    assert parse("apagá la pc", False) == Intent("system_confirm", "apagar")
+    assert parse("quiero que apagues la compu", False) == Intent("system_confirm", "apagar")
+    assert parse("suspendé la computadora", False) == Intent("system_confirm", "suspender")
+    assert parse("poné la pc en suspensión", False) == Intent("system_confirm", "suspender")
+    assert parse("cancelá el apagado", False) == Intent("system", "cancelar_apagado")
+    assert parse("apagá la luz", False).kind != "system_confirm"

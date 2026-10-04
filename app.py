@@ -22,7 +22,7 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import (charla, chatlog, documentos, filtro, intents, lowpower, quick, selfmod, semantica, usage, vision,
+from dolores import (charla, chatlog, documentos, filtro, intents, launcher, lowpower, quick, selfmod, semantica, usage, vision,
                      vivo, voice, voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
@@ -66,6 +66,9 @@ else:  # cargado en un hilo: no tiene que frenar el arranque
 
 
 # ------------------------------------------------------------------ estado de sesión
+
+CONFIRMACION_S = 20  # cuánto vale el sí a un apagado o una suspensión
+
 
 def _state() -> dict:
     return cl.user_session.get("state")
@@ -490,7 +493,14 @@ async def handle(text: str, speak: bool) -> None:
         project = _active()
         thread = _thread(project) if project else None
         chatlog.log_turn(project.project_id if project else 'sin_proyecto', 'sebas', text)
-        intent = intents.parse(text, pending_approval=bool(thread and thread.pending_contract))
+        conf = _state().pop("confirmar", None)  # apagar/suspender esperan un sí; cualquier otra frase lo cancela
+        vigente = conf if conf and time.monotonic() < conf[1] else None
+        intent = intents.parse(text, pending_approval=bool(thread and thread.pending_contract) or bool(vigente))
+        if vigente and intent.kind in ("approve", "reject"):  # la pregunta más reciente es la que contesta el sí/no
+            if intent.kind == "reject":
+                return await say("Cancelado.", speak)
+            r = await asyncio.to_thread(launcher.accion_sistema, vigente[0])
+            return await say(r.hablado, speak)
         print(f"[intent] {intent.kind} {intent.arg!r} <- {text!r}", flush=True)
 
         if intent.kind in ("switch", "switch_maybe", "list"):
@@ -525,6 +535,15 @@ async def handle(text: str, speak: bool) -> None:
             if not consulta:
                 return await say("¿Qué querés que busque en internet?", speak)
             return await _buscar_en_la_web(consulta, intent.motor, speak)
+
+        if intent.kind == "system_confirm":
+            _state()["confirmar"] = (intent.arg, time.monotonic() + CONFIRMACION_S)
+            return await say(launcher.ACCIONES_CONFIRMADAS[intent.arg], speak)
+
+        if intent.kind in ("open_app", "system"):  # abrir programas y tocar el sistema: sin modelo y sin pedir permiso
+            hacer = launcher.abrir if intent.kind == "open_app" else launcher.accion_sistema
+            r = await asyncio.to_thread(hacer, intent.arg)
+            return await say(r.hablado, speak)
 
         if intent.kind == "usage":  # el medidor del orbe, dicho en voz alta: sin modelo y sin gastar
             u = usage.snapshot()

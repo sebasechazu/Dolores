@@ -48,9 +48,9 @@ _RESTART = re.compile(
     r"^(?:/restart|(?:quiero\s+que\s+te\s+)?reinici(?:a(?:te|r(?:te)?)?|es)|reinicio|"
     r"aplica(?:r)?\s+(?:los\s+)?cambios|recarga(?:te|r)?)\b", re.I)
 _UNDO = re.compile(r"^(?:/undo|deshac[eé]|deshaz|revert[ií]|revierte)\s+(?:el\s+)?[uú]ltimo\s+cambio\b", re.I)
-# Abrir un programa ("abrí Spotify"): solo si el nombre está en la lista blanca de dolores/launcher.py.
+# Abrir un programa, carpeta o sitio ("abrí Spotify"): solo si dolores/launcher.py lo encuentra en esta PC.
 # El texto ya viene sin tildes, así que "abrí" y "abri" son lo mismo.
-_OPEN_APP = re.compile(rf"^(?:{_REQUEST})abrir?\w*\s+(?:el\s+|la\s+|los\s+|las\s+)?(?P<a>\S.*)$", re.I)
+_OPEN_APP = re.compile(rf"^(?:{_REQUEST})abr(?:[ie]r?|as)(?:me)?\s+(?:el\s+|la\s+|los\s+|las\s+)?(?P<a>\S.*)$", re.I)
 # Modo bajo consumo: el cerebro pasa de Claude a MiniMax. Verbos en todas las formas (fold_accents).
 _LOWPOWER_OFF = re.compile(
     r"^(?:/normal|modo\s+(?:de\s+)?(?:consumo\s+)?normal"
@@ -96,12 +96,12 @@ ENROLL_MAX_ANTES = 3
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | restart | undo | open_app | lowpower_on | lowpower_off | usage | web_search | live
+    # | restart | undo | open_app | system | system_confirm | lowpower_on | lowpower_off | usage | web_search | live
     # | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
     motor: str = ""  # solo web_search: "minimax" | "claude"
-    extra: str = ""  # live: la variante del dólar ("blue") o la ciudad del clima ("Córdoba"); open_app: lo que se dice
+    extra: str = ""  # live: la variante del dólar ("blue") o la ciudad del clima ("Córdoba"); open_app: lo que resolvió launcher.resolver; system: la acción de launcher.ACCIONES
 
 
 def _clean_name(arg: str) -> str:
@@ -231,34 +231,42 @@ def _vivo(t: str, text: str) -> tuple[str, str] | None:
     return None
 
 
-# Abrir un programa es una acción: la misma frase puede llegar dos veces al parser (el router y el resumen
-# de la charla) y no se quiere lanzar dos veces. Se recuerda lo último abierto por unos segundos.
-_APERTURAS: dict[str, tuple[float, launcher.Apertura]] = {}
-VENTANA_ANTIDUPLICADO_S = 10.0
-
-
 def _app_de(texto: str) -> str:
-    """La clave de la app en la lista blanca si la frase nombra una; '' si no nombra ninguna."""
-    if re.search(r"\bproyecto\b", texto, re.I):
+    """Lo que se pidió abrir resuelto (dolores/launcher.py: app, menú Inicio, carpeta o sitio); '' si no existe."""
+    if re.search(r"proyecto", texto, re.I):
         return ""  # "abrí el proyecto FTN Tasks" es cambiar de proyecto, no abrir un programa
-    pedido = re.split(r"[.,;:!?¿¡]|\s+(?:por\s+favor|porfa|dale|ahora|ya)\b", texto.strip(), maxsplit=1, flags=re.I)[0]
-    pedido = re.sub(r"[^a-z0-9]+", "", pedido.lower())
-    for clave, app in launcher.WHITELIST.items():
-        if pedido and pedido in (clave, *app.aliases):
-            return clave
-    return ""
+    pedido = re.split(r"[.,;:!?¿¡]|\s+(?:por\s+favor|porfa|dale|ahora|ya)", texto.strip(), maxsplit=1, flags=re.I)[0]
+    return launcher.resolver(pedido) if pedido.strip() else ""
 
 
-def _abrir(nombre: str, texto: str) -> launcher.Apertura:
-    """Ejecuta la apertura (dolores/launcher.py) una sola vez por orden repetida."""
-    ahora = time.monotonic()
-    if (previa := _APERTURAS.get(texto)) and previa[0] > ahora - VENTANA_ANTIDUPLICADO_S:
-        return previa[1]  # ya se abrió en este mismo pedido: se repite la respuesta, no la acción
-    resultado = launcher.abrir_app(nombre)
-    if len(_APERTURAS) > 32:
-        _APERTURAS.clear()  # la memoria de esta es de segundos: no crece sin límite
-    _APERTURAS[texto] = (ahora, resultado)
-    return resultado
+# Acciones del sistema: lista fija (launcher.ACCIONES). Frases cortas: "pausá un momento mientras explico" es charla.
+SISTEMA_MAX_PALABRAS = 8
+_SISTEMA = (
+    ("play", r"(?:paus[ae]r?|reanud[ae]r?|continu[ae]r?|segu[ie]r?|reproduc[ie]r?|play|pone(?:r)?\s+play)"
+             r"(?:\s+(?:la\s+|el\s+)?(?:musica|cancion|tema|spotify|reproductor))?"),
+    ("play", r"(?:pone(?:r)?|toca(?:r)?)\s+(?:la\s+)?musica"),
+    ("siguiente", r"(?:(?:pasa(?:r)?|salta(?:r)?|cambia(?:r)?)\s+(?:a\s+)?(?:la\s+)?(?:siguiente|proxima|otra)(?:\s+(?:cancion|tema))?"
+                  r"|(?:cancion|tema)\s+(?:siguiente|proxim[ao])|siguiente(?:\s+(?:cancion|tema))?|proxim[ao](?:\s+(?:cancion|tema))?|next)"),
+    ("anterior", r"(?:(?:volv[eé]|volve|volver)\s+(?:a\s+)?(?:la\s+)?anterior(?:\s+(?:cancion|tema))?"
+                 r"|(?:cancion|tema)\s+anterior|anterior(?:\s+(?:cancion|tema))?)"),
+    ("vol_subir", r"(?:(?:sub[ie]r?(?:le)?|subas|aument[ae]r?|aumentes|levant[ae]r?)\s+(?:un\s+poco\s+)?(?:el\s+)?(?:volumen|sonido)"
+                  r"|(?:sub[ie]|aument[ae])(?:le)?(?:\s+(?:un\s+poco|mas))?|mas\s+(?:fuerte|alto|volumen))"),
+    ("vol_bajar", r"(?:(?:baj[ae]r?(?:le)?|bajes|reduc[ie]r?)\s+(?:un\s+poco\s+)?(?:el\s+)?(?:volumen|sonido)"
+                  r"|(?:baj[ae]|reduc[ie])(?:le)?(?:\s+(?:un\s+poco|mas))?|mas\s+(?:bajo|suave|despacio)|menos\s+volumen)"),
+    ("mute", r"(?:silenci[ae]r?(?:lo)?|mute[ae]r?(?:lo)?|mute|(?:sac[ae]r?|quit[ae]r?)\s+(?:el\s+)?sonido|(?:el\s+)?sonido\s+(?:off|apagado))"),
+    ("cancelar_apagado", r"(?:cancel[ae]r?|par[ae]r?|frena(?:r)?|deten[eé]r?)\s+(?:el\s+)?(?:apagado|apagar)(?:\s+(?:de\s+)?(?:la\s+)?(?:pc|compu|computadora))?"),
+    ("bloquear", r"(?:bloque[ae]r?(?:\s+(?:la\s+)?(?:pc|compu|computadora|computador|pantalla|sesion|equipo))?)"),
+    ("captura", r"(?:(?:sac[ae]r?|hac[ae]r?|tom[ae]r?|haz|saca)\s+(?:una\s+)?(?:captura|screenshot|foto\s+de\s+(?:la\s+)?pantalla)(?:\s+de\s+(?:la\s+)?pantalla)?"
+                r"|captura\s+de\s+pantalla|screenshot)"),
+)
+# Apagar y suspender piden un "sí" antes (app.py): kind "system_confirm". Exigen nombrar la máquina.
+_PC = r"(?:la\s+|el\s+|mi\s+|esta\s+)*(?:pc|compu|computadora|computador|equipo|maquina|ordenador)"
+_CONFIRMADAS = (
+    ("apagar", rf"(?:apag[ae]r?(?:te)?|apagues|apagar|shutdown)\s+{_PC}"),
+    ("suspender", rf"(?:(?:suspend[eé]r?|suspendas|dorm[ií]r?|durmamos)\s+{_PC}|(?:pon[eé]r?|ponga[sm]?)\s+{_PC}\s+en\s+(?:suspension|reposo|modo\s+suspension))"),
+)
+_CONFIRMADAS_RE = [(a, re.compile(rf"^(?:{_REQUEST})(?:{p})$", re.I)) for a, p in _CONFIRMADAS]
+_SISTEMA_RE = [(a, re.compile(rf"^(?:{_REQUEST})(?:{p})$", re.I)) for a, p in _SISTEMA]
 
 
 def parse(text: str, pending_approval: bool) -> Intent:
@@ -276,9 +284,16 @@ def parse(text: str, pending_approval: bool) -> Intent:
         return Intent("restart")
     if _UNDO.match(t):
         return Intent("undo")
-    # abrir un programa: solo si el nombre está permitido, y entonces ya quedó abierto
-    if (m := _OPEN_APP.match(t)) and (app := _app_de(m.group("a"))):
-        return Intent("open_app", app, extra=_abrir(app, text).hablado)
+    # abrir un programa, carpeta o sitio que existe (la apertura la hace app.py, no el parser)
+    if (m := _OPEN_APP.match(t)) and (destino := _app_de(m.group("a"))):
+        return Intent("open_app", destino)
+    if len(t.split()) <= SISTEMA_MAX_PALABRAS and not _NEGADO.search(t):
+        for accion, rx in _CONFIRMADAS_RE:
+            if rx.match(t):
+                return Intent("system_confirm", accion)
+        for accion, rx in _SISTEMA_RE:
+            if rx.match(t):
+                return Intent("system", accion)
     if _LOWPOWER_OFF.match(t):
         return Intent("lowpower_off")
     if _LOWPOWER_ON.match(t):
