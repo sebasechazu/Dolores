@@ -1075,6 +1075,123 @@ def _busqueda_filtrada():
     assert "mcp__investigador__abrir_pagina" in oc.allowed_tools
 
 
+@check("búsqueda semántica: parte con sentido, indexa solo lo que corresponde, actualiza solo lo que cambió y combina significado y palabras")
+def _busqueda_semantica():
+    import hashlib
+    import shutil
+    import time
+    import numpy as np
+    from dolores import semantica, strategist
+    from dolores.project_manager import Project
+    # ---- cómo se parten los archivos
+    py = ('"""Módulo."""\nimport os\nCONST = 1\n\nclass A:\n    """Una clase."""\n    def m(self):\n        return 1\n\n'
+          'async def f(x):\n    """Hace f."""\n    return x\n')
+    trozos = {t: (i, f) for i, f, t, _ in semantica.partir("a.py", py)}
+    assert trozos["class A"] == (5, 8) and trozos["async def f"] == (10, 12) and any(t.startswith("módulo") for t in trozos), trozos
+    grande = "class G:\n" + "".join(f"    def m{n}(self):\n        return {n}\n" * 1 for n in range(40))
+    assert [t for _, _, t, _ in semantica.partir("g.py", grande)].count("def G.m3") == 1, "una clase grande se parte en sus métodos"
+    assert semantica.partir("roto.py", "def mal(:\n    pass\n")[0][2] == "", "con error de sintaxis: por ventanas"
+    md = "# Título\ntexto\n```\n# no es título\n```\n## Parte\notro texto\n"
+    assert [t for _, _, t, _ in semantica.partir("d.md", md)] == ["Título", "Parte"], "un # dentro de un bloque de código no es un título"
+    ventanas = semantica.partir("x.js", "\n".join(f"linea {n}" for n in range(100)))
+    assert ventanas[0][:2] == (1, 40) and ventanas[1][0] == 33, "ventanas de 40 líneas con 8 de solape"
+
+    def falso(textos, modelo_nombre=None):  # vectores por bolsa de palabras: determinista, sin modelo
+        v = np.zeros((len(textos), 96), np.float32)
+        for i, t in enumerate(textos):
+            for palabra in semantica._terminos(t):
+                v[i, int(hashlib.md5(palabra.encode()).hexdigest(), 16) % 96] += 1
+        return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+    embebidos = []
+    tmp = Path(tempfile.mkdtemp())
+    originales = (semantica._embeber, semantica.CARPETA_INDICES, semantica.disponible)
+    try:
+        semantica._embeber = lambda textos, nombre=None: (embebidos.extend(textos), falso(textos))[1]
+        semantica.CARPETA_INDICES, semantica.disponible = tmp / "indices", lambda: True
+        semantica._cache_indices.clear()
+        raiz = tmp / "proy"
+        raiz.mkdir()
+        (raiz / "reinicio.py").write_text('def reiniciar_servidor():\n    """Reinicia el servidor y vuelve a levantarlo."""\n    return 1\n', encoding="utf-8")
+        (raiz / "claves.py").write_text('def ocultar_claves(texto):\n    """Oculta las claves y contraseñas del texto."""\n    TIEMPO_BUSQUEDA_S = 6\n    return texto\n', encoding="utf-8")
+        (raiz / "util.py").write_text('def sumar(a, b):\n    return a + b\n', encoding="utf-8")
+        (raiz / "GUIA.md").write_text("# Guía\nCómo reiniciar el servidor paso a paso, reiniciar y volver a levantarlo.\n", encoding="utf-8")
+        for excluido, contenido in ((".env", "API=secreto"), ("package-lock.json", "{}"), ("x.min.js", "var a=1"), ("memoria/g.md", "dato personal"),
+                                    ("node_modules/m.js", "function m(){}"), ("bin.py", "\0\1\2"), ("grande.py", "x = 1\n" * 100_000)):
+            (raiz / excluido).parent.mkdir(exist_ok=True)
+            (raiz / excluido).write_bytes(contenido.encode() if isinstance(contenido, str) else contenido)
+        p = Project("proy", raiz.resolve())
+        r = semantica.actualizar(p)
+        # 5 archivos vistos (bin.py es binario: queda registrado para no releerlo, pero no aporta fragmentos) y 4 fragmentos
+        assert r["archivos"] == 5 and r["fragmentos"] == 4 and not r["sin_cambios"], r
+        assert not any("secreto" in t or "dato personal" in t or "function m" in t for t in embebidos), "no se indexa lo excluido"
+        assert semantica.existe(p) and (tmp / "indices" / "proy" / "vectores.npy").exists()
+        # actualizar sin cambios no hace nada; con un cambio, solo se re-embebe ese archivo
+        embebidos.clear()
+        assert semantica.actualizar(p)["sin_cambios"] and not embebidos
+        time.sleep(0.02)
+        (raiz / "util.py").write_text('def restar(a, b):\n    return a - b\n', encoding="utf-8")
+        r = semantica.actualizar(p)
+        assert r["nuevos"] == 1 and len(embebidos) == 1 and "restar" in embebidos[0], (r, embebidos)
+        (raiz / "util.py").unlink()
+        assert semantica.actualizar(p)["archivos"] == 4 and all(f.ruta != "util.py" for f in semantica.buscar(p, "restar a b", k=20))
+        # buscar: por significado y por palabras; un identificador literal gana por palabras; la prosa vale un poco menos
+        res = semantica.buscar(p, "cómo reinicio el servidor", k=5, por_archivo=1)
+        assert res and res[0].ruta == "reinicio.py", [r.ruta for r in res]
+        assert semantica.buscar(p, "TIEMPO_BUSQUEDA_S")[0].ruta == "claves.py", "el identificador literal queda primero"
+        assert semantica.parece_identificador("TIEMPO_BUSQUEDA_S") and semantica.parece_identificador("_restart()") \
+            and not semantica.parece_identificador("dónde se reinicia el servidor")
+        assert [f.ruta for f in semantica.buscar(p, "reiniciar el servidor", k=5, por_archivo=1)].index("reinicio.py") \
+            < [f.ruta for f in semantica.buscar(p, "reiniciar el servidor", k=5, por_archivo=1)].index("GUIA.md"), "el código antes que la guía"
+        assert len({f.ruta for f in semantica.buscar(p, "servidor", k=10, por_archivo=1)}) == len(semantica.buscar(p, "servidor", k=10, por_archivo=1))
+        # el extracto que va al cerebro pasa por el filtro; el índice se carga una vez y se reusa
+        (raiz / "claves.py").write_text('def ocultar_claves(texto):\n    clave = "sk-cp-abcdefghijklmnopqrstuvwxyz123456"\n    return texto\n', encoding="utf-8")
+        semantica.actualizar(p)
+        salida = semantica.formatear(semantica.buscar(p, "ocultar claves"))
+        assert "sk-cp-abc" not in salida and "claves.py:" in salida and "leer_archivo" in salida, salida
+        assert semantica.formatear([]) .startswith("No encontré")
+        assert semantica._datos(p)[0] is semantica._datos(p)[0], "el índice no se relee del disco en cada búsqueda"
+        # para_cerebro: sin índice arranca uno en segundo plano y avisa; ya indexado, busca
+        p2 = Project("proy2", raiz.resolve())
+        aviso = semantica.para_cerebro(p2, "reiniciar el servidor")
+        assert "empecé a indexarlo" in aviso or "indexando" in aviso, aviso
+        for _ in range(100):
+            if not semantica._hilos[str(semantica._carpeta(p2))].is_alive():
+                break
+            time.sleep(0.05)
+        assert "reinicio.py" in semantica.para_cerebro(p2, "reiniciar el servidor") and semantica.para_cerebro(p2, "  ") == "Falta la consulta."
+        semantica.disponible = lambda: False
+        assert "no está instalada" in semantica.para_cerebro(p, "algo")
+    finally:
+        semantica._embeber, semantica.CARPETA_INDICES, semantica.disponible = originales
+        semantica._cache_indices.clear()
+        shutil.rmtree(tmp, ignore_errors=True)
+    # el cerebro la tiene como herramienta propia y el prompt le explica cuándo usarla
+    fuente = (Path(__file__).resolve().parent / "dolores" / "strategist.py").read_text(encoding="utf-8")
+    assert '@tool("buscar_por_significado"' in fuente and '"mcp__dolores__buscar_por_significado"' in fuente and "semantica.para_cerebro" in fuente
+    assert "buscar_por_significado" in (Path(__file__).resolve().parent / "prompts" / "dolores_system.md").read_text(encoding="utf-8")
+    # con el modelo real (solo si ya está descargado: no se baja 640 MB para correr el autotest)
+    if any(semantica.CARPETA_MODELOS.glob("**/*.onnx")):
+        tmp = Path(tempfile.mkdtemp())
+        original = semantica.CARPETA_INDICES
+        try:
+            semantica.CARPETA_INDICES = tmp / "indices"
+            semantica._cache_indices.clear()
+            raiz = tmp / "proy"
+            raiz.mkdir()
+            (raiz / "a.py").write_text('def _restart():\n    """Sale del proceso para que el supervisor lo vuelva a lanzar."""\n    os._exit(75)\n', encoding="utf-8")
+            (raiz / "b.py").write_text('def calcular_impuesto(precio):\n    """Suma el IVA al precio de un producto."""\n    return precio * 1.21\n', encoding="utf-8")
+            (raiz / "c.py").write_text('def saludar(nombre):\n    """Devuelve un saludo amable para una persona."""\n    return "Hola " + nombre\n', encoding="utf-8")
+            p = Project("real", raiz.resolve())
+            semantica.actualizar(p)
+            # ninguna palabra en común con el código: solo el significado puede acertar
+            assert semantica.buscar(p, "cómo se vuelve a arrancar el programa", k=3, por_archivo=1)[0].ruta == "a.py"
+            assert semantica.buscar(p, "cuánto cuesta con los impuestos", k=3, por_archivo=1)[0].ruta == "b.py"
+        finally:
+            semantica.CARPETA_INDICES = original
+            semantica._cache_indices.clear()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 @check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
 def _umbral_voz():
     from dolores import voice_id

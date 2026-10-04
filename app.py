@@ -22,8 +22,8 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import (charla, chatlog, documentos, filtro, intents, lowpower, quick, selfmod, usage, vision, vivo, voice,
-                     voice_id, web)
+from dolores import (charla, chatlog, documentos, filtro, intents, lowpower, quick, selfmod, semantica, usage, vision,
+                     vivo, voice, voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
     Project, ProjectError, ProjectRegistry, load_last_project, repo_roots, save_last_project)
@@ -94,6 +94,8 @@ def _activate(project: Project) -> None:
     save_last_project(project.project_id)  # tras un reinicio o F5 vuelve al mismo proyecto
     if previous and previous.project_id != project.project_id:
         st["switched_from"] = previous.project_id
+    if not os.getenv("DOLORES_NO_WARMUP"):
+        semantica.refrescar_si_existe(project)  # si ya tiene índice de significado, se pone al día en segundo plano
 
 
 # ------------------------------------------------------------------ voz de salida y estado del orbe

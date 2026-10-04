@@ -29,7 +29,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import archivos, global_memory, historial, lowpower, mapa, quick, selfmod, usage
+from . import archivos, global_memory, historial, lowpower, mapa, quick, selfmod, semantica, usage
 from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
 from .project_manager import Project, ProjectError, ProjectRegistry, append_error, read_agents_md, write_section
 
@@ -92,6 +92,14 @@ BUSCAR_SCHEMA = {
         "max": {"type": "integer", "description": "Máximo de coincidencias (por defecto 60, tope 100)."},
     },
     "required": ["pattern"],
+}
+SIGNIFICADO_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "query": {"type": "string", "description": "Qué buscás, dicho con tus palabras (una pregunta o una descripción)."},
+        "max": {"type": "integer", "description": "Cuántos fragmentos devolver (por defecto 8, tope 20)."},
+    },
+    "required": ["query"],
 }
 LISTAR_SCHEMA = {
     "type": "object",
@@ -283,7 +291,8 @@ class Brain:
                            "mcp__dolores__forget", "mcp__dolores__switch_project",
                            "mcp__dolores__run_check", "mcp__dolores__git_commit", "mcp__dolores__restart_self",
                            "mcp__dolores__guardar_resumen", "mcp__dolores__mapa_archivo", "mcp__dolores__leer_archivo",
-                           "mcp__dolores__buscar_en_codigo", "mcp__dolores__listar_archivos"],
+                           "mcp__dolores__buscar_en_codigo", "mcp__dolores__listar_archivos",
+                           "mcp__dolores__buscar_por_significado"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MINIMAX_MODEL if low else MODEL,
             env=executor_env() if low else {},
@@ -478,8 +487,19 @@ class Brain:
         async def listar_archivos(args: dict) -> dict:
             return _result(await asyncio.to_thread(archivos.listar, self.project, str(args.get("pattern", "**/*") or "**/*")))
 
+        @tool("buscar_por_significado", (
+            "Busca en el proyecto POR LO QUE SIGNIFICA, sin saber cómo se llama lo que buscás: \"dónde se maneja el "
+            "reinicio\", \"qué oculta las claves antes de mandarlas\". Devuelve archivo, líneas y un extracto de los "
+            "fragmentos más parecidos (funciones, clases, secciones); después leés el rango con leer_archivo. Usalo "
+            "antes que buscar_en_codigo cuando no sepas qué palabra clave aparece en el código; con un nombre exacto "
+            "(una constante, una función) conviene buscar_en_codigo."
+        ), SIGNIFICADO_SCHEMA)
+        async def buscar_por_significado(args: dict) -> dict:
+            return _result(await asyncio.to_thread(
+                semantica.para_cerebro, self.project, str(args.get("query", "")), args.get("max", 8)))
+
         return [remember, buscar_memoria, forget, switch_project, run_check_tool, git_commit, restart_self,
-                guardar_resumen, mapa_archivo, leer_archivo, buscar_en_codigo, listar_archivos]
+                guardar_resumen, mapa_archivo, leer_archivo, buscar_en_codigo, listar_archivos, buscar_por_significado]
 
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)

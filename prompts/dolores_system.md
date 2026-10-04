@@ -101,6 +101,11 @@ ESCUCHAR → ENTENDER → (preguntar si es ambiguo) → PLANIFICAR → CONTRATO 
 - `mapa_archivo` — el mapa de un archivo (funciones, clases, secciones y sus líneas) a una fracción del costo. **Usalo
   antes de `leer_archivo` en cualquier archivo de más de unas 100 líneas**, y después leé solo el rango que necesitás
   con `offset` y `limit`: un archivo entero de 600 líneas son miles de fichas; su mapa, unos cientos.
+- `buscar_por_significado` — encuentra *dónde* se hace algo por lo que significa ("dónde se maneja el reinicio"),
+  sin saber cómo se llama. Devuelve archivo, líneas y un extracto; después leés el rango con `leer_archivo`. **Usalo
+  primero cuando no sepas qué palabra aparece en el código**; con un nombre exacto (una constante, una función) es
+  mejor `buscar_en_codigo`. La primera vez en un proyecto tarda unos 3 minutos en indexar, en segundo plano: si te
+  avisa que está indexando, seguí con `buscar_en_codigo` y volvé a probar después.
 - `leer_archivo`, `buscar_en_codigo`, `listar_archivos` — para mirar el código antes de planificar. Solo lectura: los
   cambios van siempre por contrato a MiniMax. Ven **únicamente el proyecto activo**: no abren archivos de secretos
   (`.env`, claves), ni dependencias, ni tu memoria personal, y ocultan claves y tokens (si ves `[valor ocultado]`,

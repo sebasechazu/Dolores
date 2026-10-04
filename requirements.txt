@@ -15,3 +15,5 @@ pypdfium2  # dolores/documentos.py: PDF (texto y páginas como imagen para el OC
 python-docx  # dolores/documentos.py: Word
 openpyxl  # dolores/documentos.py: Excel (valores ya calculados, sin evaluar fórmulas)
 regex  # dolores/archivos.py: búsqueda con tiempo máximo por línea (trafilatura ya la instala)
+
+fastembed  # dolores/semantica.py: embeddings locales (ONNX)
