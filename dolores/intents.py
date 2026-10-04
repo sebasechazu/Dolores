@@ -121,11 +121,19 @@ def strip_leading(text: str) -> str:
 # Buscar en internet. Exige nombrar internet/la web/google: "buscá el error en el código" o "investigá a fondo el
 # fallo" son trabajo sobre el proyecto y los atiende el cerebro. Va a MiniMax salvo "a fondo", "con Claude" o una
 # URL (las páginas las baja y limpia el código; MiniMax solo las resume).
-_BUSCAR = r"(?:busca(?:me)?|buscar|investiga(?:me)?|investigar|averigua(?:me)?|averiguar|googlea(?:me)?|googlear)"
+_BUSCAR = (r"(?:(?:(?:lo|la|me)\s+)?(?:busques|investigues|averigues|googlees)|busca(?:me|lo|la|selo)?|buscar(?:lo|la)?|"
+           r"investiga(?:me|lo|la)?|investigar|averigua(?:me|lo|la)?|averiguar|"
+           r"averigues|googlea(?:me)?|googlear|googlees)")
+# "Podés buscar en internet…", "quiero que lo busques en internet…": cortesía antes del verbo
+_PEDIDO = (r"(?:(?:(?:quiero|necesito|te\s+pido|me\s+gustaria)\s+que(?:\s+te)?|podes|puedes|podrias|vas\s+a|"
+           r"por\s+favor|porfa|entonces|y|ahora)\s+)*")
+_LO = r"(?:\s+(?:lo|la|los|las|eso|esto|todo\s+eso))?"
+_SOLO_SOBRA = re.compile(r"\b(?:a\s+fondo|con\s+(?:claude|cloud|minimax)|en\s+profundidad|por\s+favor|porfa|ahora)\b", re.I)
 _WEB = r"(?:internet|la\s+web|google|la\s+red|linea|online)"
-_WEB_ANTES = re.compile(rf"^{_BUSCAR}\s+(?:\S+\s+){{0,4}}?(?:en|por|a\s+traves\s+de)\s+{_WEB}\b[\s,:]*"
+_WEB_SOLO = re.compile(rf"^{_PEDIDO}{_BUSCAR}{_LO}\s+(?:en|por|a\s+traves\s+de)\s+{_WEB}(?P<r>(?:\s+\S+){{0,3}})$", re.I)
+_WEB_ANTES = re.compile(rf"^{_PEDIDO}{_BUSCAR}{_LO}\s+(?:\S+\s+){{0,4}}?(?:en|por|a\s+traves\s+de)\s+{_WEB}\b[\s,:.;]*"
                         rf"(?:(?:sobre|acerca\s+de)\s+)?(?P<q>.+)$", re.I)
-_WEB_DESPUES = re.compile(rf"^{_BUSCAR}\s+(?P<q>.+?)\s+(?:en|por)\s+{_WEB}(?P<r>(?:\s+\S+){{0,4}})$", re.I)
+_WEB_DESPUES = re.compile(rf"^{_PEDIDO}{_BUSCAR}\s+(?P<q>.+?)\s+(?:en|por)\s+{_WEB}(?P<r>(?:\s+\S+){{0,4}})$", re.I)
 _WEB_DICE = re.compile(rf"^(?:que\s+dice|que\s+hay\s+en|que\s+se\s+sabe\s+en)\s+{_WEB}\s+(?:sobre|de|acerca\s+de)\s+(?P<q>.+)$", re.I)
 _WEB_URL = re.compile(r"^(?:lee|leer|abri|abre|resumi|resume|mira)\w*\s+(?:(?:esta|este|la|el)\s+)?"
                       r"(?:pagina|web|link|enlace|url|nota|articulo|sitio|noticia)?\s*(?P<q>https?://\S+.*)$", re.I)
@@ -144,6 +152,12 @@ def _alineado(text: str, t: str) -> str:
 def _web(t: str, text: str) -> tuple[str, str] | None:
     """(consulta, motor) si la frase pide buscar en internet; None si no."""
     original = _alineado(text, t)
+    if m := _WEB_SOLO.match(t):  # "buscalo en internet": sin tema propio, es el de la charla (lo completa app.py)
+        motor = "minimax" if _MOTOR_MINIMAX.search(t) else "claude" if _MOTOR_CLAUDE.search(t) else "minimax"
+        referencia = re.search(r"\b(?:lo|la|los|las|eso|esto)\b|\b(?:busca|investiga|averigua|buscar|investigar)(?:lo|la|selo)\b",
+                               t[:m.start("r")], re.I)
+        if referencia and not _SOLO_SOBRA.sub("", m.group("r")).strip():  # "buscá en internet" a secas no dice qué
+            return "", motor
     for patron in (_WEB_DICE, _WEB_URL, _WEB_ANTES, _WEB_DESPUES):
         if m := patron.match(t):
             consulta = original[m.start("q"):m.end("q")]

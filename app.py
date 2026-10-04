@@ -396,6 +396,16 @@ async def _dato_en_vivo(tipo: str, extra: str, project, speak: bool) -> None:
     chatlog.log_turn((project.project_id if project else "sin_proyecto"), "dolores", d.hablado)
 
 
+def _tema_de_la_charla() -> str:
+    """Lo último que pidió Sebastián con contenido propio (no otra búsqueda ni un "sí"), para "buscalo en internet"."""
+    for quien, texto in reversed(list(_historial_charla())):
+        if quien != "sebas" or texto.startswith("Buscá en internet") or len(texto.split()) < 4:
+            continue
+        if intents.parse(texto, pending_approval=False).kind in ("chat", "chat_maybe", "web_search"):
+            return re.sub(r"^(?:puedes|podés|podes)\s+buscar\s+en\s+internet[.,:]?\s*", "", texto, flags=re.I).strip()
+    return ""
+
+
 async def _buscar_en_la_web(consulta: str, motor: str, speak: bool) -> None:
     """Busca en internet con el investigador (dolores/web.py): una sesión aparte que solo puede leer la web.
 
@@ -511,7 +521,10 @@ async def handle(text: str, speak: bool) -> None:
             return await _dato_en_vivo(intent.arg, intent.extra, project, speak)
 
         if intent.kind == "web_search":  # solo si el dueño lo pide: nunca busca sola en medio de una charla
-            return await _buscar_en_la_web(intent.arg, intent.motor, speak)
+            consulta = intent.arg or _tema_de_la_charla()  # "buscalo en internet": el tema es el de lo último que dijo
+            if not consulta:
+                return await say("¿Qué querés que busque en internet?", speak)
+            return await _buscar_en_la_web(consulta, intent.motor, speak)
 
         if intent.kind == "usage":  # el medidor del orbe, dicho en voz alta: sin modelo y sin gastar
             u = usage.snapshot()
