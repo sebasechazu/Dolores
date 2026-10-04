@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -38,11 +39,17 @@ def _ps(script: str, env_extra: dict[str, str] | None = None) -> subprocess.Comp
     """PowerShell sin ventana, UTF-8, con tiempo máximo. El texto del dueño nunca va dentro de `script` salvo en
     ejecutar(): lo demás viaja por variables de entorno."""
     entorno = {**os.environ, **(env_extra or {})}
-    return subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-         "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, env=entorno,
-        cwd=str(Path.home()), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    # La salida va a un archivo y no a un pipe: un programa con ventana que el comando abre (notepad, explorer) hereda
+    # el pipe y lo mantiene abierto hasta que se cierre, y Dolores se quedaba esperando a que el dueño cerrara el programa.
+    with tempfile.TemporaryFile() as salida:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script],
+            stdin=subprocess.DEVNULL, stdout=salida, stderr=subprocess.STDOUT, timeout=TIMEOUT_S, env=entorno,
+            cwd=str(Path.home()), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        salida.seek(0)
+        texto = salida.read().decode("utf-8", errors="replace")
+    return subprocess.CompletedProcess(r.args, r.returncode, texto, "")
 
 
 def _limpio(texto: str) -> str:
