@@ -565,6 +565,37 @@ def _memoria_sin_tildes():
     assert gm._norm("Sebastián") == gm._norm("sebastian")
 
 
+@check("memoria personal: fuera de git (nunca a GitHub); commit_memory no falla con la memoria ignorada")
+def _memoria_fuera_de_git():
+    import subprocess
+    import shutil
+    from dolores import selfmod
+    raiz = selfmod.DOLORES_ROOT
+    # Garantía para el dueño: en el repo real la memoria está ignorada y nada de ella está versionado
+    assert selfmod.memoria_ignorada(), "memoria/ tiene que estar en .gitignore: son datos personales del dueño"
+    versionado = subprocess.run(["git", "ls-files", "memoria"], cwd=raiz, capture_output=True, text=True).stdout.strip()
+    assert not versionado, f"hay archivos de memoria en git: {versionado}"
+    # En un repo de prueba: ignorada no commitea y no falla; sin ignorar, versiona como siempre
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        selfmod.DOLORES_ROOT = tmp
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+        (tmp / "memoria").mkdir()
+        (tmp / "memoria" / "global.md").write_text("dato", encoding="utf-8")
+        (tmp / ".gitignore").write_text("memoria/\n", encoding="utf-8")
+        assert selfmod.memoria_ignorada()
+        selfmod.commit_memory()  # antes: git add sobre una ruta ignorada fallaba y rompía "deshacé el último cambio"
+        cuenta = lambda: subprocess.run(["git", "rev-list", "--all", "--count"], cwd=tmp, capture_output=True, text=True).stdout.strip()
+        assert cuenta() == "0", "con la memoria ignorada no se commitea nada"
+        (tmp / ".gitignore").write_text("", encoding="utf-8")
+        assert not selfmod.memoria_ignorada()
+        selfmod.commit_memory()
+        assert cuenta() == "1", "sin ignorar, la memoria se versiona como antes"
+    finally:
+        selfmod.DOLORES_ROOT = raiz
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
 def _umbral_voz():
     from dolores import voice_id

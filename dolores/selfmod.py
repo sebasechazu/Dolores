@@ -66,10 +66,20 @@ def _commit(message: str, paths: tuple[str, ...] = (".", f":(exclude){MEMORY_REL
     return _git("rev-parse", "HEAD")
 
 
+def memoria_ignorada() -> bool:
+    """True si .gitignore deja la memoria fuera de git: es personal y no debe llegar a GitHub."""
+    return subprocess.run(["git", "check-ignore", "-q", MEMORY_REL], cwd=DOLORES_ROOT).returncode == 0
+
+
 def commit_memory() -> None:
-    """Versiona lo que Dolores aprendió (commit propio, nunca mezclado con código)."""
+    """Versiona lo que Dolores aprendió (commit propio, nunca mezclado con código), salvo que esté ignorada.
+
+    Con la memoria en .gitignore no se commitea nada y esto no falla: `git add` sobre una ruta ignorada da error,
+    y esto se llama al final de "deshacé el último cambio", que no puede romperse por eso."""
     if (DOLORES_ROOT / MEMORY_REL).exists():
         ensure_repo()
+        if memoria_ignorada():
+            return
         _commit(f"{COMMIT_PREFIX} memoria actualizada", paths=(MEMORY_REL,))
 
 

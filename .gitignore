@@ -5,3 +5,6 @@ __pycache__/
 .chainlit/translations/*
 !.chainlit/translations/es.json
 logs/
+# Memoria personal de Dolores (datos del dueño, resúmenes de conversaciones, estado del modo): vive solo en esta
+# PC y nunca llega a git ni a GitHub. Los archivos siguen en memoria/; solo dejan de versionarse.
+memoria/
