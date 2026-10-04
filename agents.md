@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-04T00:27:01Z
+last_sync: 2026-10-04T00:30:48Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -92,10 +92,11 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 | 2026-10-03 21:16 | C-0003 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | E       AssertionError: assert ('chat', '/undo') == ('undo', '') | abierto |
 | 2026-10-03 21:17 | C-0004 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | E       AssertionError: assert 'mañana reiniate' == 'mañana reiniciate' | abierto |
 | 2026-10-03 21:18 | C-0005 | `minimax` | -1 | MiniMax bloqueado: El archivo a editar no existe; hay que rehacer C-0004 primero / REVERTIDO: el código quedó como antes | abierto |
+| 2026-10-03 21:30 | C-0001 | `python -m pytest tests -q` | 1 | C:\Users\sebas\AppData\Local\Python\pythoncore-3.14-64\python.exe: No module named pytest | abierto |
 <!-- DOLORES:END errors -->
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Bajé END_SILENCE_MS a 500 y las gracias a 0.4 y 1.6 | Aplicado al reiniciar.
-Archivos: dolores/voice.py
+**C-0001** · failed · Agregué 5 tests de casos límite en test_intents.py y test_quick.py | REVERTIDO: el código quedó como antes.
+Archivos: tests/test_intents.py, tests/test_quick.py
 <!-- DOLORES:END handoff -->
