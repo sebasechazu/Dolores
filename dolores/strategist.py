@@ -29,7 +29,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import archivos, global_memory, historial, lowpower, mapa, quick, selfmod, semantica, usage
+from . import archivos, global_memory, historial, launcher, lowpower, mapa, pc, quick, selfmod, semantica, usage
 from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
 from .project_manager import (Project, ProjectError, ProjectRegistry, append_error, mark_resolved, read_agents_md,
                                write_section)
@@ -188,6 +188,7 @@ class ProjectThread:
     brain: "Brain | None" = None
     switch_request: Project | None = None  # lo ejecuta la app al terminar el turno
     restart_request: bool = False  # ídem: la app reinicia cuando Dolores termina de hablar
+    pc_pending: tuple[str, str] | None = None  # (comando de PowerShell, qué hace): la app pide el sí antes de correrlo
 
 
 def _result(text: str, error: bool = False) -> dict[str, Any]:
@@ -274,7 +275,7 @@ class Brain:
 
     def _options(self) -> ClaudeAgentOptions:
         server = create_sdk_mcp_server(
-            "dolores", tools=[self._contract_tool(), self._memory_tool(), *self._global_memory_tools()])
+            "dolores", tools=[self._contract_tool(), self._memory_tool(), *self._global_memory_tools(), *self._pc_tools()])
         # Modo bajo consumo: el mismo Claude Code, pero apuntando a la API de MiniMax con el entorno
         # aislado del ejecutor (nunca las credenciales de la suscripción Pro).
         low = lowpower.is_on()
@@ -293,7 +294,9 @@ class Brain:
                            "mcp__dolores__run_check", "mcp__dolores__git_commit", "mcp__dolores__restart_self",
                            "mcp__dolores__guardar_resumen", "mcp__dolores__mapa_archivo", "mcp__dolores__leer_archivo",
                            "mcp__dolores__buscar_en_codigo", "mcp__dolores__listar_archivos",
-                           "mcp__dolores__buscar_por_significado"],
+                           "mcp__dolores__buscar_por_significado",
+                           "mcp__dolores__pc_abrir", "mcp__dolores__pc_accion", "mcp__dolores__pc_info",
+                           "mcp__dolores__pc_cerrar_app", "mcp__dolores__pc_volumen", "mcp__dolores__pc_ejecutar"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MINIMAX_MODEL if low else MODEL,
             env=executor_env() if low else {},
@@ -501,6 +504,68 @@ class Brain:
 
         return [remember, buscar_memoria, forget, switch_project, run_check_tool, git_commit, restart_self,
                 guardar_resumen, mapa_archivo, leer_archivo, buscar_en_codigo, listar_archivos, buscar_por_significado]
+
+    def _pc_tools(self) -> list:
+        """La PC del dueño (dolores/pc.py): consultas y acciones reversibles sin preguntar; un comando libre queda
+        pendiente y solo corre cuando el dueño dice sí (lo ejecuta app.py, no el cerebro)."""
+
+        @tool("pc_abrir", (
+            "Abre un programa, una carpeta o un sitio en la PC del dueño: Chrome, VS Code, Spotify, cualquier "
+            "programa del menú Inicio, 'descargas', 'youtube', 'github.com'. Sin pedir permiso."
+        ), {"type": "object", "properties": {"destino": {"type": "string"}}, "required": ["destino"]})
+        async def pc_abrir(args: dict) -> dict:
+            destino = launcher.resolver(str(args.get("destino", "")))
+            if not destino:
+                return _result("No encontré eso en la PC.", True)
+            r = await asyncio.to_thread(launcher.abrir, destino)
+            return _result(r.hablado, not r.ok)
+
+        @tool("pc_accion", (
+            "Acción del sistema sin pedir permiso: play (pausa o reanuda la música), siguiente, anterior, vol_subir, "
+            "vol_bajar, mute, bloquear (la pantalla), captura (de pantalla) o cancelar_apagado. Apagar y suspender "
+            "NO van por acá: los pide el dueño con su voz y llevan confirmación."
+        ), {"type": "object", "properties": {"accion": {"type": "string", "enum": list(launcher.ACCIONES)}},
+            "required": ["accion"]})
+        async def pc_accion(args: dict) -> dict:
+            r = await asyncio.to_thread(launcher.accion_sistema, str(args.get("accion", "")))
+            return _result(r.hablado, not r.ok)
+
+        @tool("pc_info", (
+            "Consulta de solo lectura de la PC, sin pedir permiso: ventanas (programas abiertos), procesos (los que "
+            "más memoria usan), bateria, disco o memoria."
+        ), {"type": "object", "properties": {"tipo": {"type": "string", "enum": list(pc.INFO)}}, "required": ["tipo"]})
+        async def pc_info(args: dict) -> dict:
+            return _result(await asyncio.to_thread(pc.info, str(args.get("tipo", ""))))
+
+        @tool("pc_cerrar_app", (
+            "Cierra las ventanas de un programa como si el dueño apretara la X (si hay algo sin guardar, el programa "
+            "pregunta). Pasá el nombre del proceso o del programa: 'spotify', 'chrome', 'notepad'."
+        ), {"type": "object", "properties": {"nombre": {"type": "string"}}, "required": ["nombre"]})
+        async def pc_cerrar_app(args: dict) -> dict:
+            r = await asyncio.to_thread(pc.cerrar_app, str(args.get("nombre", "")))
+            return _result(r.hablado, not r.ok)
+
+        @tool("pc_volumen", "Pone el volumen del sistema en un nivel exacto de 0 a 100, sin pedir permiso.",
+              {"type": "object", "properties": {"nivel": {"type": "integer"}}, "required": ["nivel"]})
+        async def pc_volumen(args: dict) -> dict:
+            r = await asyncio.to_thread(launcher.fijar_volumen, args.get("nivel", 0))
+            return _result(r.hablado, not r.ok)
+
+        @tool("pc_ejecutar", (
+            "Para lo que ninguna otra herramienta pc_* hace: deja un comando de PowerShell PENDIENTE. No lo ejecutás "
+            "vos: el sistema muestra el comando, pregunta al dueño y solo lo corre si dice sí. Después de llamarla "
+            "no digas que se hizo ni repitas la pregunta: el sistema la hace. `descripcion` es una frase corta y "
+            "honesta de qué hace el comando, tal como se la vas a decir al dueño."
+        ), {"type": "object", "properties": {"comando": {"type": "string"}, "descripcion": {"type": "string"}},
+            "required": ["comando", "descripcion"]})
+        async def pc_ejecutar(args: dict) -> dict:
+            comando = str(args.get("comando", "")).strip()
+            if (motivo := pc.problema(comando)):
+                return _result(f"No: {motivo}.", True)
+            self.thread.pc_pending = (comando, str(args.get("descripcion", "")).strip()[:160] or "Ejecutar un comando")
+            return _result("ok: el sistema le va a pedir confirmación al dueño al terminar este turno")
+
+        return [pc_abrir, pc_accion, pc_info, pc_cerrar_app, pc_volumen, pc_ejecutar]
 
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)

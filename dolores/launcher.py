@@ -262,3 +262,18 @@ def accion_sistema(accion: str) -> Apertura:
         return Apertura(False, "No hay ningún apagado en curso." if accion == "cancelar_apagado" else "No pude hacerlo.")
     except Exception:  # noqa: BLE001 — una tecla que no sale no debe tumbar la conversación
         return Apertura(False, "No pude hacerlo.")
+
+
+def fijar_volumen(nivel: int) -> Apertura:
+    """Volumen a un nivel de 0 a 100 con las teclas de volumen: baja todo y sube hasta el nivel (cada tecla, 2%)."""
+    if not hasattr(ctypes, "windll"):
+        return Apertura(False, "Acá no puedo tocar el sistema: esto corre en Windows.")
+    try:
+        n = max(0, min(100, int(nivel)))
+        _tecla(_VK["vol_bajar"], 50)
+        _tecla(_VK["vol_subir"], round(n / 2))
+        return Apertura(True, f"Volumen al {n}.")
+    except (ValueError, TypeError):
+        return Apertura(False, "Decime un número de cero a cien.")
+    except Exception:  # noqa: BLE001
+        return Apertura(False, "No pude hacerlo.")
