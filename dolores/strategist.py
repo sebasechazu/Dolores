@@ -31,7 +31,8 @@ from claude_agent_sdk import (
 
 from . import archivos, global_memory, historial, lowpower, mapa, quick, selfmod, semantica, usage
 from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
-from .project_manager import Project, ProjectError, ProjectRegistry, append_error, read_agents_md, write_section
+from .project_manager import (Project, ProjectError, ProjectRegistry, append_error, mark_resolved, read_agents_md,
+                               write_section)
 
 MODEL = os.getenv("DOLORES_MODEL", "sonnet")  # alias de Claude Code: la última Sonnet de tu plan
 EFFORT = os.getenv("DOLORES_EFFORT", "medium")  # voz => latencia baja
@@ -548,6 +549,8 @@ class Brain:
                          failure.command if failure else "minimax",
                          failure.exit_code if failure else -1,
                          failure.signature if failure else report.executor_summary)
+        else:
+            mark_resolved(self.project, contract["contract_id"])
         write_section(self.project, "handoff",
                       f"**{contract['contract_id']}** · {report.status} · {report.executor_summary}\n"
                       f"Archivos: {', '.join(report.files_changed) or '—'}")

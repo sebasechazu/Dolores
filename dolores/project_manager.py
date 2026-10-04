@@ -231,3 +231,20 @@ def append_error(project: Project, contract_id: str, command: str, exit_code: in
     date = datetime.now().strftime("%Y-%m-%d %H:%M")
     rows.append(f"| {date} | {contract_id} | `{command}` | {exit_code} | {sig} | {status} |")
     write_section(project, "errors", "\n".join(header + rows[-MAX_ERROR_ROWS:]))
+
+
+def mark_resolved(project: Project, contract_id: str) -> int:
+    """Pasa a 'resuelto' las filas abiertas del contrato indicado. Devuelve cuántas cambió."""
+    lines = read_section(project, "errors").splitlines()
+    changed = 0
+    for i, line in enumerate(lines):
+        cells = line.split("|")
+        if len(cells) < 8 or not line.lstrip().startswith("|"):  # 8 = celdas de borde + 6 columnas
+            continue
+        if cells[2].strip() == contract_id and cells[6].strip() == "abierto":
+            cells[6] = " resuelto "
+            lines[i] = "|".join(cells)
+            changed += 1
+    if changed:
+        write_section(project, "errors", "\n".join(lines))
+    return changed
