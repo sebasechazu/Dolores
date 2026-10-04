@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-04T00:32:00Z
+last_sync: 2026-10-04T00:35:33Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -93,10 +93,11 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 | 2026-10-03 21:17 | C-0004 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | E       AssertionError: assert 'mañana reiniate' == 'mañana reiniciate' | abierto |
 | 2026-10-03 21:18 | C-0005 | `minimax` | -1 | MiniMax bloqueado: El archivo a editar no existe; hay que rehacer C-0004 primero / REVERTIDO: el código quedó como antes | abierto |
 | 2026-10-03 21:30 | C-0001 | `python -m pytest tests -q` | 1 | C:\Users\sebas\AppData\Local\Python\pythoncore-3.14-64\python.exe: No module named pytest | abierto |
+| 2026-10-03 21:35 | C-0001 | `python selftest.py` | 1 | Traceback (most recent call last): | abierto |
 <!-- DOLORES:END errors -->
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0002** · ok · Agregué 4 tests límite en test_intents.py y 1 en test_quick.py | Aplicado al reiniciar.
-Archivos: tests/test_intents.py, tests/test_quick.py
+**C-0001** · failed · Bajé END_SILENCE_MS a 350, TURN_GRACE_S a 0.25 y TURN_GRACE_INCOMPLETE_S a 1.1 | REVERTIDO: el código quedó como antes.
+Archivos: dolores/voice.py
 <!-- DOLORES:END handoff -->
