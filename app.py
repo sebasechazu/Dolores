@@ -32,6 +32,7 @@ from dolores.turns import TurnAssembler
 
 TURNO_CHAT_MAX = 6  # cuántos mensajes de charla recuerda la sesión (historial corto, en memoria)
 ENROLL_MIN_S = 3.0  # audio mínimo para enrolar la voz: el embedding de una frase corta es poco confiable
+VERIFY_MIN_S = 2.0  # con menos audio el embedding de voz es poco fiable: "Sí, dale" no se rechaza por corta
 
 
 @cl_server.app.middleware("http")
@@ -736,7 +737,7 @@ async def _on_turn(text: str, pcm: bytes) -> None:
         print(f"[voz] perfil guardado ({segundos:.1f}s de audio)", flush=True)
         await say("Listo, ya te reconozco.")
         return
-    if voice_id.has_profile():  # sin perfil no hay bloqueo: modo arranque
+    if voice_id.has_profile() and len(pcm) / 2 / voice.SAMPLE_RATE >= VERIFY_MIN_S:  # sin perfil no hay bloqueo: modo arranque
         try:
             score = await asyncio.to_thread(voice_id.verify_pcm, pcm, voice.SAMPLE_RATE)
         except Exception as e:  # si la verificación falla, mejor dejar pasar que dejar a Dolores sorda
@@ -744,7 +745,7 @@ async def _on_turn(text: str, pcm: bytes) -> None:
             print(f"[voz] no pude verificar al hablante: {type(e).__name__}: {e}", flush=True)
             score = 1.0
         if score < voice_id.THRESHOLD:
-            print(f"[voz] hablante no reconocido (score={score:.3f})", flush=True)
+            print(f"[voz] hablante no reconocido (score={score:.3f}): {text!r}", flush=True)
             await say("Hola.", speak=True)
             return
         print(f"[voz] hablante ok (score={score:.3f})", flush=True)
