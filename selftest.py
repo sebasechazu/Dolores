@@ -557,6 +557,14 @@ def _autores_con_icono():
     assert len({app._autor(a) for a in ("claude", "minimax", "")}) == 3, "tres orígenes, tres autores distintos"
 
 
+@check("memoria global: buscar y olvidar ignoran tildes y mayúsculas (la voz las pone a su criterio)")
+def _memoria_sin_tildes():
+    from dolores import global_memory as gm
+    assert gm._norm("Términos TÉCNICOS, en inglés!") == gm._norm("terminos tecnicos en ingles")
+    assert gm._norm("año") != gm._norm("ano"), "la ñ no es una n con tilde"
+    assert gm._norm("Sebastián") == gm._norm("sebastian")
+
+
 @check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
 def _umbral_voz():
     from dolores import voice_id

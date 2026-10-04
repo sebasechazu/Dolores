@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import threading
+import unicodedata
 from datetime import date
 from pathlib import Path
 
@@ -61,7 +62,11 @@ def _save(data: dict[str, list[str]]) -> None:
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"\W+", " ", text.lower()).strip()
+    """Minúsculas, sin tildes ni puntuación: "olvidate de términos" encuentra "terminos" y al revés. La
+    transcripción de voz pone las tildes a su criterio; la ñ se conserva (no es "n" con tilde)."""
+    text = text.lower().replace("ñ", "\0")
+    text = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+    return re.sub(r"\W+", " ", text.replace("\0", "ñ")).strip()
 
 
 def remember(section: str, text: str, project_names: list[str] | None = None) -> str:
