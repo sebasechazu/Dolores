@@ -57,6 +57,24 @@ def warmup() -> None:
         print(f"[imagen] no pude precargar el OCR: {e}", flush=True)
 
 
+def matriz_de(img: Image.Image) -> np.ndarray:
+    """Una imagen de Pillow como matriz BGR lista para el OCR (reducida si es enorme)."""
+    img = img.convert("RGB")
+    if max(img.size) > MAX_LADO:
+        img.thumbnail((MAX_LADO, MAX_LADO))
+    return np.asarray(img)[:, :, ::-1].copy()  # RGB -> BGR
+
+
+def leer_imagen_sync(img: Image.Image) -> Lectura:
+    """El OCR sobre una imagen que ya está en memoria (por ejemplo, la página escaneada de un PDF). Nunca lanza."""
+    inicio = time.monotonic()
+    try:
+        return _ocr(matriz_de(img), inicio)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[imagen] el OCR falló: {type(exc).__name__}: {exc}", flush=True)
+        return Lectura(False, error="No pude leer la imagen: falló el reconocimiento de texto.")
+
+
 def cargar(ruta: str | Path) -> np.ndarray:
     """La imagen como matriz BGR lista para el OCR. Lanza ValueError con una frase hablable si no sirve."""
     ruta = Path(ruta)
@@ -75,10 +93,7 @@ def cargar(ruta: str | Path) -> np.ndarray:
                 img = img.convert("RGBA")
                 fondo = Image.new("RGBA", img.size, "white")
                 img = Image.alpha_composite(fondo, img)
-            img = img.convert("RGB")
-            if max(img.size) > MAX_LADO:
-                img.thumbnail((MAX_LADO, MAX_LADO))
-            return np.asarray(img)[:, :, ::-1].copy()  # RGB -> BGR
+            return matriz_de(img)
     except ValueError:
         raise
     except Image.UnidentifiedImageError:  # un .txt o un PDF renombrado a .png
@@ -95,6 +110,10 @@ def _leer_sync(ruta: str | Path) -> Lectura:
         matriz = cargar(ruta)
     except ValueError as e:
         return Lectura(False, error=str(e))
+    return _ocr(matriz, inicio)
+
+
+def _ocr(matriz: np.ndarray, inicio: float) -> Lectura:
     try:
         with _lock:
             resultado = _motor_ocr()(matriz)

@@ -22,7 +22,8 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import charla, chatlog, filtro, intents, lowpower, quick, selfmod, usage, vision, voice, voice_id, web
+from dolores import (charla, chatlog, documentos, filtro, intents, lowpower, quick, selfmod, usage, vision, vivo, voice,
+                     voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
     Project, ProjectError, ProjectRegistry, load_last_project, repo_roots, save_last_project)
@@ -292,6 +293,96 @@ async def _leer_imagenes(imagenes: list, hablar: bool = True) -> None:
     await ui_state("listening" if _state().get("mic") else "idle")
 
 
+MAX_DOCUMENTOS = 3  # cuántos documentos se conservan en la sesión (los más nuevos)
+VISTA_PREVIA = 700  # caracteres del comienzo del documento que se muestran al subirlo
+MAX_CONTEXTO_DOC_CHARLA = 3000  # caracteres de fragmentos que ve MiniMax (barato)
+MAX_CONTEXTO_DOC_CEREBRO = 2000  # y los que ve Claude (cada ficha gasta el plan)
+_NOMBRE_TIPO = {".pdf": "el PDF", ".docx": "el documento de Word", ".xlsx": "la planilla de Excel", ".csv": "el archivo CSV"}
+_REFIERE_A_DOC = re.compile(r"\b(?:documento|archivo|pdf|planilla|excel|word|informe|contrato|hoja|csv)\b")
+
+
+def _contexto_documentos(pregunta: str, presupuesto: int) -> str:
+    """Los fragmentos de los documentos subidos que vienen al caso, revisados y marcados como dato NO confiable.
+
+    A la IA nunca le llega el documento entero: solo lo que se parece a la pregunta (documentos.relevantes), con el
+    filtro de seguridad ya aplicado. "" si no hay documentos o ninguno habla de lo que se pregunta."""
+    docs = _state().get("documentos") or []
+    if not docs:
+        return ""
+    por_doc = max(600, presupuesto // len(docs))
+    partes = []
+    for d in docs:
+        fragmentos = documentos.relevantes(d["texto"], pregunta, por_doc)
+        if fragmentos:
+            nombre = filtro.revisar(d["nombre"]).texto
+            partes.append(filtro.marcar(filtro.revisar("\n---\n".join(fragmentos)),
+                                        f"el documento «{nombre}» que subió Sebastián (fragmentos relacionados con la pregunta)"))
+    if not partes and _REFIERE_A_DOC.search(charla._normalizar(pregunta)):
+        nombres = ", ".join(f"«{filtro.revisar(d['nombre']).texto}»" for d in docs)
+        partes.append(f"(Hay cargado: {nombres}. Ningún fragmento habla de lo que se pregunta: decí que el documento no lo menciona.)")
+    return "\n\n".join(partes)
+
+
+async def _leer_documentos(docs: list, hablar: bool = True) -> None:
+    """Lee en esta PC los PDF, Word, Excel y CSV subidos desde el historial (dolores/documentos.py): nada sale a la red.
+
+    Se muestra el comienzo y se dice una frase; el texto completo queda en la sesión y a la IA solo le llegan los
+    fragmentos que responden cada pregunta (ver _contexto_documentos)."""
+    async with _state()["lock"]:
+        st = _state()
+        st["agente"] = ""  # leer un documento no usa ningún modelo en la nube: color neutro
+        await ui_state("thinking", agent="")
+        bloques, nuevos, tipos, hablado = [], [], [], ""
+        for elemento in docs:
+            d = await documentos.extraer(elemento.path, getattr(elemento, "name", ""))
+            print(f"[documento] {d.nombre!r}: ok={d.ok} {d.paginas} págs/hojas, {len(d.texto)} caracteres", flush=True)
+            if not d.ok:
+                bloques.append(f"**{d.nombre}:** {d.error}")
+                hablado = hablado or d.error
+                continue
+            rev = filtro.revisar(d.texto)  # el dueño ve su documento; la IA recibe solo fragmentos ya revisados
+            unidad = ("hoja" if d.tipo == ".xlsx" else "página") + ("" if d.paginas == 1 else "s")
+            medida = f"{d.paginas} {unidad}, " if d.paginas else ""
+            vista = d.texto[:VISTA_PREVIA] + ("…" if len(d.texto) > VISTA_PREVIA else "")
+            caracteres = f"{len(d.texto):,}".replace(",", ".")  # solo el número lleva separador de miles
+            partes = [f"**{d.nombre}** ({medida}{caracteres} caracteres)", *(f"_{n}_" for n in d.notas),
+                      f"Comienzo:\n```\n{vista}\n```"]
+            if rev.avisos:
+                partes.append(rev.aviso())
+            bloques.append("\n\n".join(partes))
+            nuevos.append({"nombre": d.nombre, "texto": d.texto, "paginas": d.paginas})
+            tipos.append(d.tipo)
+        await cl.Message(content="\n\n".join(bloques), author="Dolores").send()
+        if nuevos:
+            lista = st.setdefault("documentos", [])
+            lista.extend(nuevos)
+            del lista[:-MAX_DOCUMENTOS]
+            hablado = (f"Leí {_NOMBRE_TIPO.get(tipos[0], 'el documento')}. Preguntame lo que quieras sobre él."
+                       if len(nuevos) == 1 else f"Leí {len(nuevos)} documentos. Preguntame lo que quieras sobre ellos.")
+        if hablar and hablado:
+            speaker = _speaker()
+            speaker.feed(hablado)
+            await speaker.finish()
+        chatlog.log_turn((_active().project_id if _active() else "sin_proyecto"), "sebas",
+                         f"[subió {len(docs)} documento(s); leído en local]")  # el contenido no se registra
+    await ui_state("listening" if _state().get("mic") else "idle")
+
+
+async def _dato_en_vivo(tipo: str, extra: str, project, speak: bool) -> None:
+    """Dólar, clima, hora, fecha o GitHub (dolores/vivo.py): derecho a la fuente, sin ninguna IA ni ficha."""
+    _state()["agente"] = ""  # sin modelo: color neutro
+    await ui_state("thinking", agent="")
+    d = await vivo.obtener(tipo, extra, project.root if project else None)
+    print(f"[vivo] {tipo} {extra!r}: ok={d.ok}", flush=True)
+    await cl.Message(content=f"{d.hablado}\n\n{d.detalle}".strip(), author="Dolores").send()
+    if speak:
+        speaker = _speaker()
+        speaker.feed(d.hablado)
+        await speaker.finish()
+    _state()["pregunta_brain"] = False
+    chatlog.log_turn((project.project_id if project else "sin_proyecto"), "dolores", d.hablado)
+
+
 async def _buscar_en_la_web(consulta: str, motor: str, speak: bool) -> None:
     """Busca en internet con el investigador (dolores/web.py): una sesión aparte que solo puede leer la web.
 
@@ -345,6 +436,8 @@ async def _responder_charla(texto: str, speak: bool) -> str:
     enviado = ""
     try:
         contexto = charla.contexto_proyecto(_active())  # resumen liviano: MiniMax no tiene el proyecto
+        if doc := _contexto_documentos(texto, MAX_CONTEXTO_DOC_CHARLA):  # y los fragmentos del documento que vienen al caso
+            contexto = f"{contexto}\n\n{doc}".strip()
         async for trozo in charla.responder(texto, list(_historial_charla()), contexto):
             crudo += trozo
             # La limpieza va sobre el texto ACUMULADO, no sobre cada pedazo: el modelo
@@ -400,6 +493,9 @@ async def handle(text: str, speak: bool) -> None:
         if intent.kind == "list":
             names = ", ".join(registry.all()) or "ninguno"
             return await say(f"Proyectos registrados: {names}.", speak)
+
+        if intent.kind == "live":  # dólar, clima, hora, GitHub: sin ninguna IA, derecho a la fuente
+            return await _dato_en_vivo(intent.arg, intent.extra, project, speak)
 
         if intent.kind == "web_search":  # solo si el dueño lo pide: nunca busca sola en medio de una charla
             return await _buscar_en_la_web(intent.arg, intent.motor, speak)
@@ -470,15 +566,19 @@ async def handle(text: str, speak: bool) -> None:
             if intent.kind in ("approve", "reject"):
                 await brain.approve_pending(intent.kind == "approve", ui)
             else:
+                pregunta = text  # lo que dijo el dueño, sin los bloques de contexto que se le anteponen abajo
                 if switched := _state().pop("switched_from", None):
                     text = f'<project_switched from="{switched}"/>\n{text}'
                 if bloque := charla.bloque_charla_reciente(_state().pop("para_cerebro", [])):
                     text = f"{bloque}{text}"  # el cerebro no vio lo que se habló con MiniMax: "hazlo" necesita su "eso"
+                if doc := _contexto_documentos(pregunta, MAX_CONTEXTO_DOC_CEREBRO):
+                    # Solo los fragmentos que responden, ya revisados: Claude no recibe el documento entero
+                    text = f"<documento_cargado>\n{doc}\n</documento_cargado>\n{text}"
                 dicho = await brain.handle_user(text, ui)
                 st = _state()
                 st["pregunta_brain"] = dicho.rstrip().endswith("?")  # su pregunta se contesta con el cerebro
                 if dicho.strip():  # MiniMax ve el hilo reciente si la charla sigue después
-                    _historial_charla().extend([("sebas", text), ("dolores", dicho.strip())])
+                    _historial_charla().extend([("sebas", pregunta), ("dolores", dicho.strip())])
         except Exception as e:  # sin login, límite del plan, etc.: avisar en vez de quedar mudos
             _log_error(e)
             await reply.stream_token(f"Perdí la conexión con mi cerebro: {type(e).__name__}: {e}")
@@ -542,14 +642,19 @@ async def start() -> None:
 
 @cl.on_message
 async def on_message(message: cl.Message) -> None:
-    imagenes = [e for e in (message.elements or [])
-                if (getattr(e, "mime", "") or "").startswith("image/") and getattr(e, "path", None)]
-    if imagenes:
+    elementos = [e for e in (message.elements or []) if getattr(e, "path", None)]
+    imagenes = [e for e in elementos if (getattr(e, "mime", "") or "").startswith("image/")]
+    docs = [e for e in elementos if e not in imagenes
+            and Path(getattr(e, "name", "") or "").suffix.lower() in documentos.FORMATOS]
+    if imagenes or docs:
         con_pregunta = bool((message.content or "").strip())
-        await _leer_imagenes(imagenes[:MAX_IMAGENES], hablar=not con_pregunta)
+        if imagenes:
+            await _leer_imagenes(imagenes[:MAX_IMAGENES], hablar=not con_pregunta and not docs)
+        if docs:
+            await _leer_documentos(docs[:MAX_DOCUMENTOS], hablar=not con_pregunta)
         if not con_pregunta:
             return
-        # con una pregunta escrita junto a la imagen, se contesta ahora que lo leído ya está en el contexto
+        # con una pregunta escrita junto al archivo, se contesta ahora que lo leído ya está en el contexto
     await handle(message.content, speak=True)  # interfaz sin teclado: igual respondo hablando
 
 

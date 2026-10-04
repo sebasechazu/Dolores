@@ -90,10 +90,11 @@ ENROLL_MAX_ANTES = 3
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | restart | undo | lowpower_on | lowpower_off | usage | web_search | approve | reject | enroll_voice | chat
+    # | restart | undo | lowpower_on | lowpower_off | usage | web_search | live | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
     motor: str = ""  # solo web_search: "minimax" | "claude"
+    extra: str = ""  # solo live: la variante del dólar ("blue") o la ciudad del clima ("Córdoba")
 
 
 def _clean_name(arg: str) -> str:
@@ -159,6 +160,56 @@ def _web(t: str, text: str) -> tuple[str, str] | None:
     return (consulta, motor) if consulta else None
 
 
+# Datos en vivo (dolores/vivo.py): dólar, clima, hora, fecha y GitHub. Se contestan sin ninguna IA. Frase corta, con una
+# palabra de pregunta, y sin palabras de trabajo: "la temperatura del modelo" o "el estado del servidor" no son esto.
+_VIVO_PREGUNTA = re.compile(
+    r"\b(?:cuanto|cuanta|cuantos|cuantas|cual|cuales|que|como|donde|hay|esta|estan|hace|va|vale|sale|cotiza\w*|"
+    r"precio|valor|dime|decime|contame|mostrame|dame|estado|salio|paso|fallo)\b", re.I)
+_VIVO_TRABAJO = re.compile(
+    r"\b(?:codigo|archivo|funcion|clase|modulo|error|bug|commit|implement\w*|agrega\w*|cambia\w*|modelo|cpu|gpu|"
+    r"procesador|servidor|temperature)\b", re.I)
+VIVO_MAX_PALABRAS = 10
+_DOLAR = re.compile(r"\bdolar(?:es)?\b", re.I)
+_VARIANTE_DOLAR = re.compile(r"\b(blue|oficial|mep|bolsa|ccl|contado\s+con\s+liquidacion|liqui|tarjeta|turista|cripto|"
+                             r"mayorista)\b", re.I)
+_CLIMA = re.compile(r"\b(?:clima|pronostico|temperatura|llover|llovera|llueve|lluvia|hace\s+(?:calor|frio))\b", re.I)
+_CIUDAD = re.compile(r"\ben\s+(?P<c>[a-z][a-z ]{2,30}?)(?:\s+(?:hoy|ahora|manana|esta\s+\w+|este\s+\w+))?$", re.I)
+_HORA = re.compile(r"\bque\s+hora\s+(?:es|tenes|tienes)\b|\bme\s+(?:decis|dices|das)\s+la\s+hora\b", re.I)
+_FECHA = re.compile(r"\bque\s+(?:dia|fecha)\s+(?:es|estamos|tenemos)\b|\ba\s+que\s+fecha\s+estamos\b", re.I)
+_GH_CI = re.compile(r"\b(?:integracion\s+continua|checks?|pipelines?|workflows?|github\s+actions)\b", re.I)
+_GH_PRS = re.compile(r"\b(?:pull\s*requests?|pul\s*requests?|solicitudes?\s+de\s+(?:cambio|integracion)|prs?)\b", re.I)
+_GH_ISSUES = re.compile(r"\b(?:issues?|temas\s+abiertos|incidencias|tickets)\b", re.I)
+_GH_ESTADO = re.compile(r"\b(?:como\s+esta\w*|estado|fallo|paso|verde|rojo|salio|anda)\b", re.I)
+_GH_ABIERTO = re.compile(r"\b(?:abiert\w+|hay|pendient\w+|cuantos|cuantas)\b", re.I)
+
+
+def _vivo(t: str, text: str) -> tuple[str, str] | None:
+    """(tipo, extra) si la frase pide un dato en vivo; None si no."""
+    if len(t.split()) > VIVO_MAX_PALABRAS or _VIVO_TRABAJO.search(t):
+        return None
+    if _HORA.search(t):
+        return "hora", ""
+    if _FECHA.search(t):
+        return "fecha", ""
+    if not _VIVO_PREGUNTA.search(t) and not (_DOLAR.search(t) and len(t.split()) <= 3):  # "dólar tarjeta" a secas
+        return None
+    if _DOLAR.search(t):
+        variante = _VARIANTE_DOLAR.search(t)
+        return "dolar", (variante.group(1).lower().split()[0] if variante else "")
+    if _CLIMA.search(t):
+        if m := _CIUDAD.search(t):
+            ciudad = _alineado(text, t)[m.start("c"):m.end("c")]  # con las tildes que dijo el dueño
+            return "clima", ciudad.strip()
+        return "clima", ""
+    if _GH_CI.search(t) and _GH_ESTADO.search(t):
+        return "ci", ""
+    if _GH_PRS.search(t) and _GH_ABIERTO.search(t):
+        return "prs", ""
+    if _GH_ISSUES.search(t) and _GH_ABIERTO.search(t):
+        return "issues", ""
+    return None
+
+
 def parse(text: str, pending_approval: bool) -> Intent:
     t = strip_leading(text)
     if pending_approval:
@@ -189,8 +240,11 @@ def parse(text: str, pending_approval: bool) -> Intent:
         return Intent("list")
     if len(t.split()) <= USAGE_MAX_PALABRAS and _USAGE.search(t) and not _NEGADO.search(t):
         return Intent("usage")
+    # Primero la búsqueda: si pide buscar "en internet/la web/google" eso gana, aunque nombre el dólar o el clima
     if web := _web(t, text):
         return Intent("web_search", web[0], web[1])
+    if vivo := _vivo(t, text):
+        return Intent("live", vivo[0], extra=vivo[1])
     if m := _SWITCH_MAYBE.match(t):
         return Intent("switch_maybe", _clean_name(m.group("d")))
     return Intent("chat", text)
