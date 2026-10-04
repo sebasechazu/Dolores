@@ -30,10 +30,10 @@ TTS_VOICE = os.getenv("DOLORES_VOICE", "es-AR-ElenaNeural")  # respaldo (Edge) s
 STT_ENGINE = os.getenv("DOLORES_STT", "minimax")  # minimax | whisper
 STT_MODEL = os.getenv("DOLORES_STT_MODEL", "small")  # Whisper (respaldo local). Con GPU NVIDIA: large-v3-turbo
 SAMPLE_RATE = int(os.getenv("DOLORES_SAMPLE_RATE", "24000"))  # = [features.audio].sample_rate
-END_SILENCE_MS = int(os.getenv("DOLORES_END_SILENCE_MS", "500"))  # silencio que cierra un fragmento
+END_SILENCE_MS = int(os.getenv("DOLORES_END_SILENCE_MS", "350"))  # silencio que cierra un fragmento
 # Cuánto esperar a que el usuario siga antes de responder (el turno se arma con varios fragmentos)
-TURN_GRACE_S = float(os.getenv("DOLORES_TURN_GRACE_S", "0.4"))  # el fragmento parece completo
-TURN_GRACE_INCOMPLETE_S = float(os.getenv("DOLORES_TURN_GRACE_INCOMPLETE_S", "1.6"))  # quedó a medias
+TURN_GRACE_S = float(os.getenv("DOLORES_TURN_GRACE_S", "0.25"))  # el fragmento parece completo
+TURN_GRACE_INCOMPLETE_S = float(os.getenv("DOLORES_TURN_GRACE_INCOMPLETE_S", "1.1"))  # quedó a medias
 ECHO_GUARD_S = 0.5  # margen tras terminar de hablar antes de volver a escuchar
 MAX_SPOKEN_WORDS = int(os.getenv("DOLORES_MAX_WORDS", "40"))  # tope duro de la voz
 
