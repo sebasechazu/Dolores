@@ -30,7 +30,9 @@ ESTILO_SISTEMA = (
     "palabras, una o dos oraciones cortas, sin markdown, sin listas, sin código y sin palabras en "
     "inglés. Sin relleno: nada de \"¡Claro!\", \"Perfecto\" ni \"¿en qué puedo ayudarte?\". Ahora solo "
     "conversás: no tenés herramientas ni podés leer archivos. Te paso un resumen del proyecto: usalo "
-    "para contestar lo que ahí aparece. Si te piden hacer, cambiar, revisar o investigar algo del "
+    "para contestar lo que ahí aparece. Esta conversación la llevás vos sobre MiniMax, un modelo más barato: "
+    "Claude es el cerebro que planifica y revisa el código y solo entra cuando hay trabajo. No digas que "
+    "sos Claude. Si te piden hacer, cambiar, revisar o investigar algo del "
     "código o de los archivos, o preguntan algo que el resumen no contesta, respondé exactamente una "
     "sola palabra: ESCALAR. Nunca inventes datos del proyecto."
 )
@@ -54,7 +56,7 @@ _FIJAS: tuple[tuple[str, str], ...] = (
     (rf"{_SALUDO}", "Hola, Sebastián."),
     (rf"(?:{_SALUDO} )?(?:como estas|como andas|como vas|como te va|que tal|todo bien|como te sentis)",
      "Bien, Sebastián. Lista para lo que necesites."),
-    (rf"(?:{_SALUDO} )?(?:como te llamas|quien sos|quien eres|que nombre tenes|cual es tu nombre)",
+    (rf"(?:{_SALUDO} )?(?:dime |decime |contame )?(?:como te llamas|quien sos|quien eres|que nombre tenes|cual es tu nombre)",
      "Soy Dolores, tu asistente."),
     (r"(?:tu eres|vos sos|tu sos|sos|eres) la asistente de sebastian(?: yo soy sebastian(?: el que te habla)?)?"
      r"|(?:tu eres|vos sos|tu sos|sos|eres)(?: la asistente de sebastian)? yo soy sebastian(?: el que te habla)?",
@@ -123,12 +125,28 @@ def es_charla_explicito(texto: str) -> str:
     return ""
 
 
+# "¿Qué estás usando para chatear conmigo, MiniMax o Claude?": el modelo no sabe sobre cuál corre y lo adivinaba
+# mal; la respuesta es la política del sistema, que no cambia. "cloud" es como la transcripción oye "Claude".
+_MODELO_NOMBRE = re.compile(r"\b(?:minimax|mini max|claude|cloud|clod)\b")
+_MODELO_VERBO = re.compile(r"\b(?:usando|usas|usa|uses|chate\w+|habl\w+|contest\w+|respond\w+|corres|sos|eres|estas)\b")
+_PREGUNTA = re.compile(r"\b(?:que|cual|quien|con\s+quien)\b")
+RESPUESTA_MODELO = "Para charlar uso MiniMax, así ahorro Claude. Claude entra cuando hay que planificar o tocar código."
+
+
+def pregunta_por_el_modelo(plano: str) -> bool:
+    """True si preguntan con qué modelo se está conversando (frase corta, ya normalizada)."""
+    return (len(plano.split()) <= 16 and bool(_MODELO_NOMBRE.search(plano)) and bool(_MODELO_VERBO.search(plano))
+            and bool(_PREGUNTA.search(plano)) and not _TRABAJO.search(plano))
+
+
 def respuesta_fija(texto: str) -> str | None:
     """La respuesta escrita para este turno, o None si la contesta MiniMax. Determinista."""
     plano = re.sub(r"\bdolores\b", " ", _normalizar(texto or ""))
     plano = re.sub(r"\s+", " ", plano).strip()
     if not plano:
         return None
+    if pregunta_por_el_modelo(plano):
+        return RESPUESTA_MODELO
     for patron, respuesta in _FIJAS:
         if re.fullmatch(patron, plano):
             return respuesta

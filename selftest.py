@@ -486,6 +486,12 @@ def _ahorro():
         assert charla.es_conversacion(dicho) is False, dicho
     assert charla.es_conversacion("sí, dale", hay_contrato=True) is False, "con un contrato esperando va al cerebro"
     assert charla.es_conversacion("claro", pregunta_abierta=True) is False, "la respuesta a su pregunta es del cerebro"
+    # "¿con qué modelo me hablás?": respuesta fija, no una adivinanza de MiniMax (decía que era Claude)
+    for dicho in ("Y ahora qué estás usando para chatear conmigo, Minimax o Cloud?", "¿Con qué modelo me estás hablando, Claude o MiniMax?"):
+        assert charla.respuesta_fija(dicho) == charla.RESPUESTA_MODELO, dicho
+    for dicho in ("¿Podés usar MiniMax para investigarlo?", "usá Claude para revisar el código", "Estoy usando Claude para programar"):
+        assert charla.respuesta_fija(dicho) is None, dicho
+    assert charla.respuesta_fija("Dime quién eres Dolores.") == "Soy Dolores, tu asistente."
     # ESCALAR: nada se habla y el cerebro toma el turno
     assert all(charla.escalada(t) for t in ("ESCALAR", " *Escalar*", "escalar."))
     assert not any(charla.escalada(t) for t in ("Hola, Sebastián.", "Escalera", ""))
