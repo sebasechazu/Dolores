@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-04T10:19:15Z
+last_sync: 2026-10-04T10:24:24Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -101,6 +101,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Copié el favicon a public/avatars/Dolores.svg | Aplicado al reiniciar.
-Archivos: public/avatars/Dolores.svg
+**C-0001** · ok · Se agregó mark_resolved y se llama al cerrar contratos en éxito | Aplicado al reiniciar.
+Archivos: dolores/project_manager.py, dolores/strategist.py
 <!-- DOLORES:END handoff -->
