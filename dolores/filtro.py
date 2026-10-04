@@ -59,7 +59,7 @@ _SECRETOS = [  # (nombre para el aviso, reemplazo, patrón)
     ("CUIT o CUIL", "[CUIT/CUIL ocultado]", re.compile(r"(?<!\d)\d{2}-\d{8}-\d(?!\d)")),
 ]
 _VALOR_SECRETO = re.compile(
-    r"(?i)\b(password|passwd|contraseña|contrasena|clave|secret|token|api[_-]?key)\b(\s*[:=]\s*)(\S{6,})")
+    r"(?i)\b(password|passwd|contraseña|contrasena|clave|secret|token|api[_-]?key)\b(\s*[:=]\s*)(?!\[)(\S{6,})")
 _TARJETA = re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")
 
 
@@ -91,8 +91,13 @@ def _sin_tildes(texto: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", texto) if not unicodedata.combining(c))
 
 
-def revisar(texto: str) -> Revision:
-    """Revisa un texto de afuera. Nunca lanza y nunca devuelve más texto del que recibió."""
+def revisar(texto: str, modo: str = "externo") -> Revision:
+    """Revisa un texto antes de que lo vea una IA. Nunca lanza y nunca devuelve más texto del que recibió.
+
+    modo="externo" (lo de afuera: páginas, imágenes, documentos): las 4 capas.
+    modo="archivo" (un archivo del propio proyecto que lee el cerebro): solo los invisibles —en código son un ataque
+    conocido, "Trojan Source"— y los datos sensibles. No se desarman etiquetas ni se alarma por frases: el código de
+    Dolores nombra esas etiquetas y esas frases (este mismo archivo), y desfigurarlo le haría escribir contratos mal."""
     original = texto or ""
     avisos: list[str] = []
     sospechoso = False
@@ -110,31 +115,34 @@ def revisar(texto: str) -> Revision:
         avisos.append(f"Tenía {invisibles} caracteres invisibles{' (un mensaje oculto)' if etiquetas else ''}; los saqué.")
         sospechoso = sospechoso or etiquetas > 0 or invisibles >= 5
 
-    # 2) etiquetas propias de Dolores: se desarman para que no puedan cerrar ni abrir un bloque
-    limpio, cambios = _ETIQUETAS_PROPIAS.subn(lambda m: m.group(0).replace("<", "‹"), limpio)
-    if cambios:
-        avisos.append("Traía etiquetas que se parecen a las internas de Dolores; las desarmé.")
-        sospechoso = True
-
-    # 3) frases que parecen órdenes (se busca sobre el texto sin tildes; no se modifica)
-    plano = _sin_tildes(limpio)
-    for descripcion, patron in _ORDENES:
-        if m := patron.search(plano):
-            fragmento = re.sub(r"\s+", " ", limpio[m.start():m.end()]).strip()[:60]
-            avisos.append(f"Trae una frase que parece una orden para una IA ({descripcion}): «{fragmento}»")
+    if modo == "externo":
+        # 2) etiquetas propias de Dolores: se desarman para que no puedan cerrar ni abrir un bloque
+        limpio, cambios = _ETIQUETAS_PROPIAS.subn(lambda m: m.group(0).replace("<", "‹"), limpio)
+        if cambios:
+            avisos.append("Traía etiquetas que se parecen a las internas de Dolores; las desarmé.")
             sospechoso = True
+
+        # 3) frases que parecen órdenes (se busca sobre el texto sin tildes; no se modifica)
+        plano = _sin_tildes(limpio)
+        for descripcion, patron in _ORDENES:
+            if m := patron.search(plano):
+                fragmento = re.sub(r"\s+", " ", limpio[m.start():m.end()]).strip()[:60]
+                avisos.append(f"Trae una frase que parece una orden para una IA ({descripcion}): «{fragmento}»")
+                sospechoso = True
 
     # 4) lo que no debería salir a la nube
     ocultados, por_tipo = 0, {}
+    # Primero "clave = valor" (se tapa el valor entero, comillas incluidas) y después los formatos de claves sueltas:
+    # al revés, la segunda regla mordía el marcador de la primera y dejaba el código ilegible.
+    limpio, n = _VALOR_SECRETO.subn(lambda m: f"{m.group(1)}{m.group(2)}[valor ocultado]", limpio)
+    if n:
+        ocultados += n
+        por_tipo["contraseña o clave"] = n
     for nombre, reemplazo, patron in _SECRETOS:
         limpio, n = patron.subn(reemplazo, limpio)
         if n:
             ocultados += n
             por_tipo[nombre] = por_tipo.get(nombre, 0) + n
-    limpio, n = _VALOR_SECRETO.subn(lambda m: f"{m.group(1)}{m.group(2)}[valor ocultado]", limpio)
-    if n:
-        ocultados += n
-        por_tipo["contraseña o clave"] = n
 
     def _tapar_tarjeta(m: re.Match) -> str:
         if _luhn(m.group(0)):

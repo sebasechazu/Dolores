@@ -14,3 +14,4 @@ trafilatura  # dolores/pagina.py: baja una página y se queda con el artículo, 
 pypdfium2  # dolores/documentos.py: PDF (texto y páginas como imagen para el OCR)
 python-docx  # dolores/documentos.py: Word
 openpyxl  # dolores/documentos.py: Excel (valores ya calculados, sin evaluar fórmulas)
+regex  # dolores/archivos.py: búsqueda con tiempo máximo por línea (trafilatura ya la instala)

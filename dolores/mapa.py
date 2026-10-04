@@ -1,6 +1,6 @@
 """Mapa de un archivo: qué contiene y en qué líneas, para leer solo el trozo que hace falta.
 
-El cerebro abre archivos enteros con `Read` y cada línea cuesta fichas. Con este índice (funciones y clases con su rango
+El cerebro abre archivos enteros con `leer_archivo` y cada línea cuesta fichas. Con este índice (funciones y clases con su rango
 de líneas, títulos de un markdown, secciones de un CSS…) pide después solo el rango que le interesa, con offset y limit.
 
 Python se analiza con `ast` (exacto, incluye dónde termina cada cosa). El resto, con patrones simples: alcanza para
@@ -134,7 +134,7 @@ def mapa(ruta: Path) -> str:
     lineas = fuente.count("\n") + (0 if fuente.endswith("\n") or not fuente else 1)
     cabecera = f"{ruta.name} · {lineas} líneas · {max(1, tam // 1024)} KB"
     if ruta.suffix.lower() in SIN_MAPA or ruta.name.lower().startswith(".env"):
-        return f"{cabecera}\nArchivo de secretos: no se mapea. Si hace falta, leelo con Read."
+        return f"{cabecera}\nArchivo de secretos: no se mapea. Si hace falta, leelo con leer_archivo."
     sufijo = ruta.suffix.lower()
     try:
         if sufijo == ".py":
@@ -149,12 +149,12 @@ def mapa(ruta: Path) -> str:
         entradas = _por_patrones(fuente, "js") if sufijo == ".py" else []
         cabecera += " (no se pudo analizar: el mapa es aproximado)" if entradas else " (no se pudo analizar)"
     if not entradas:
-        sugerencia = "Es corto: leelo entero con Read." if lineas <= GRANDE else "Leelo por rangos con Read (offset y limit)."
+        sugerencia = "Es corto: leelo entero con leer_archivo." if lineas <= GRANDE else "Leelo por rangos con leer_archivo (offset y limit)."
         return f"{cabecera}\nSin estructura reconocible para este tipo de archivo. {sugerencia}"
     filas = [f"L{ini}" + (f"-L{fin}" if fin > ini else "") + f"  {desc}" for ini, fin, desc in entradas[:MAX_ENTRADAS]]
     pie = []
     if len(entradas) > MAX_ENTRADAS:
         pie.append(f"(se muestran {MAX_ENTRADAS} de {len(entradas)} entradas)")
-    pie.append("Para leer un trozo: Read con offset=<línea de inicio> y limit=<cuántas líneas>."
-               if lineas > GRANDE else "Es corto: si lo necesitás entero, Read sin offset.")
+    pie.append("Para leer un trozo: leer_archivo con offset=<línea de inicio> y limit=<cuántas líneas>."
+               if lineas > GRANDE else "Es corto: si lo necesitás entero, leer_archivo sin offset.")
     return "\n".join([cabecera, *filas, *pie])

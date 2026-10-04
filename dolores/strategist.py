@@ -29,7 +29,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import global_memory, historial, lowpower, mapa, quick, selfmod, usage
+from . import archivos, global_memory, historial, lowpower, mapa, quick, selfmod, usage
 from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
 from .project_manager import Project, ProjectError, ProjectRegistry, append_error, read_agents_md, write_section
 
@@ -74,6 +74,29 @@ RESUMEN_SCHEMA = {
     },
     "required": ["resumen"],
 }
+LEER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "path": {"type": "string", "description": "Ruta del archivo, relativa a la raíz del proyecto."},
+        "offset": {"type": "integer", "description": "Línea desde la que leer (1 es la primera)."},
+        "limit": {"type": "integer", "description": "Cuántas líneas leer (por defecto 400, máximo 1000)."},
+    },
+    "required": ["path"],
+}
+BUSCAR_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "pattern": {"type": "string", "description": "Expresión regular a buscar en cada línea."},
+        "path": {"type": "string", "description": "Carpeta o archivo donde buscar, relativo al proyecto (por defecto todo)."},
+        "glob": {"type": "string", "description": "Filtro de nombres, por ejemplo *.py."},
+        "max": {"type": "integer", "description": "Máximo de coincidencias (por defecto 60, tope 100)."},
+    },
+    "required": ["pattern"],
+}
+LISTAR_SCHEMA = {
+    "type": "object",
+    "properties": {"pattern": {"type": "string", "description": "Patrón glob relativo al proyecto, por ejemplo **/*.py."}},
+}
 MAPA_SCHEMA = {
     "type": "object",
     "properties": {
@@ -97,7 +120,11 @@ MEMORY_SCHEMA = {
     },
     "required": ["section", "content"],
 }
-READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]  # Dolores mira el código para planificar; no lo toca
+# Ninguna herramienta integrada de Claude Code: Read, Grep y Glob podían leer cualquier archivo del disco (~/.ssh, el
+# .env de otro proyecto, la memoria personal) y lo que leían viajaba a la nube sin revisar. Dolores mira el código con
+# leer_archivo, buscar_en_codigo, listar_archivos y mapa_archivo (dolores/archivos.py): solo dentro del proyecto activo,
+# sin archivos de secretos y pasando por el filtro. No lo toca: los cambios van siempre por contrato.
+READ_ONLY_TOOLS: list[str] = []
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
 
 
@@ -255,7 +282,8 @@ class Brain:
                            "mcp__dolores__remember", "mcp__dolores__buscar_memoria",
                            "mcp__dolores__forget", "mcp__dolores__switch_project",
                            "mcp__dolores__run_check", "mcp__dolores__git_commit", "mcp__dolores__restart_self",
-                           "mcp__dolores__guardar_resumen", "mcp__dolores__mapa_archivo"],
+                           "mcp__dolores__guardar_resumen", "mcp__dolores__mapa_archivo", "mcp__dolores__leer_archivo",
+                           "mcp__dolores__buscar_en_codigo", "mcp__dolores__listar_archivos"],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MINIMAX_MODEL if low else MODEL,
             env=executor_env() if low else {},
@@ -415,8 +443,8 @@ class Brain:
 
         @tool("mapa_archivo", (
             "Devuelve el MAPA de un archivo del proyecto: sus funciones, clases, secciones o títulos con el rango de "
-            "líneas de cada uno, sin el contenido. Usalo ANTES de Read en cualquier archivo de más de unas 100 líneas: "
-            "cuesta una fracción de las fichas, y después leés solo el rango que necesitás con offset y limit."
+            "líneas de cada uno, sin el contenido. Usalo ANTES de leer_archivo en cualquier archivo de más de unas 100 "
+            "líneas: cuesta una fracción de las fichas, y después leés solo el rango que necesitás con offset y limit."
         ), MAPA_SCHEMA)
         async def mapa_archivo(args: dict) -> dict:
             try:  # resolve_inside rechaza rutas absolutas, "..", y enlaces que escapen de la raíz del proyecto
@@ -425,8 +453,33 @@ class Brain:
                 return _result(f"project_error: {e}", True)
             return _result(await asyncio.to_thread(mapa.mapa, ruta))
 
+        @tool("leer_archivo", (
+            "Lee un trozo de un archivo del proyecto con las líneas numeradas. Solo ve el proyecto activo: no abre "
+            "archivos de secretos (.env, claves) ni la memoria personal, y oculta claves y tokens. Para archivos de más "
+            "de ~100 líneas pedí antes mapa_archivo y leé solo el rango que necesitás con offset y limit."
+        ), LEER_SCHEMA)
+        async def leer_archivo(args: dict) -> dict:
+            return _result(await asyncio.to_thread(
+                archivos.leer, self.project, str(args.get("path", "")), args.get("offset", 1), args.get("limit", 400)))
+
+        @tool("buscar_en_codigo", (
+            "Busca una expresión regular en los archivos del proyecto y devuelve ruta:línea: texto de cada coincidencia. "
+            "Usá `glob` (por ejemplo *.py) o `path` para acotar. No mira dependencias, archivos de secretos ni la memoria."
+        ), BUSCAR_SCHEMA)
+        async def buscar_en_codigo(args: dict) -> dict:
+            return _result(await asyncio.to_thread(
+                archivos.buscar, self.project, str(args.get("pattern", "")), str(args.get("path", ".") or "."),
+                str(args.get("glob", "") or ""), args.get("max", 60)))
+
+        @tool("listar_archivos", (
+            "Lista los archivos del proyecto que coinciden con un patrón glob relativo (por defecto todos), por ejemplo "
+            "**/*.py. Sin dependencias, archivos de secretos ni memoria."
+        ), LISTAR_SCHEMA)
+        async def listar_archivos(args: dict) -> dict:
+            return _result(await asyncio.to_thread(archivos.listar, self.project, str(args.get("pattern", "**/*") or "**/*")))
+
         return [remember, buscar_memoria, forget, switch_project, run_check_tool, git_commit, restart_self,
-                guardar_resumen, mapa_archivo]
+                guardar_resumen, mapa_archivo, leer_archivo, buscar_en_codigo, listar_archivos]
 
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)
