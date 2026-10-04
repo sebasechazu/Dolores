@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-04T00:16:02Z
+last_sync: 2026-10-04T00:17:43Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -89,10 +89,11 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 | 2026-10-03 21:11 | C-0001 | `minimax` | -1 | MiniMax tocó archivos fuera del contrato: ['tests/'] / REVERTIDO: el código quedó como antes. | abierto |
 | 2026-10-03 21:14 | C-0002 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | C:\Dolores\.venv\Scripts\python.exe: No module named pytest | abierto |
 | 2026-10-03 21:16 | C-0003 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | E       AssertionError: assert ('chat', '/undo') == ('undo', '') | abierto |
+| 2026-10-03 21:17 | C-0004 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | E       AssertionError: assert 'mañana reiniate' == 'mañana reiniciate' | abierto |
 <!-- DOLORES:END errors -->
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0003** · failed · pytest agregado y tests de intents y quick creados | REVERTIDO: el código quedó como antes.
+**C-0004** · failed · pytest agregado y 15 pruebas de intents y quick creadas | REVERTIDO: el código quedó como antes.
 Archivos: pyproject.toml, requirements-dev.txt, tests/
 <!-- DOLORES:END handoff -->
