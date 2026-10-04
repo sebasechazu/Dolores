@@ -545,6 +545,18 @@ def _ruido_transcripto():
     asyncio.run(probar())
 
 
+@check("historial: cada respuesta lleva el ícono de quien la dio")
+def _autores_con_icono():
+    import app
+    avatares = Path(app.__file__).resolve().parent / "public" / "avatars"
+    for agente, autor in (("claude", "Dolores Claude"), ("minimax", "Dolores MiniMax"), ("", "Dolores"), ("executor", "Dolores")):
+        assert app._autor(agente) == autor, (agente, app._autor(agente))
+        # así lo busca Chainlit: minúsculas, espacios -> "_"; sin archivo mostraría el ícono genérico
+        asegurar = autor.strip().lower().replace(" ", "_")
+        assert list(avatares.glob(f"{asegurar}.*")), f"falta public/avatars/{asegurar}.*"
+    assert len({app._autor(a) for a in ("claude", "minimax", "")}) == 3, "tres orígenes, tres autores distintos"
+
+
 @check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
 def _umbral_voz():
     from dolores import voice_id

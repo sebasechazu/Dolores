@@ -121,7 +121,11 @@
     stage.dataset.state = state;
     stage.dataset.lowpower = lowpower ? "1" : "0";  // public/dolores.css tiñe el orbe con esto
     stage.dataset.agent = agent;                    // y con esto: violeta Claude, azul MiniMax, verde ejecutando
-    stage.querySelector(".status").textContent = LABELS[state] || "";
+    // El color dice quién piensa, y el texto también ("Pensando… · Claude"): no depende de distinguir tonos.
+    const quien = { claude: "Claude", minimax: "MiniMax" }[agent];
+    const base = LABELS[state] || "";
+    stage.querySelector(".status").textContent =
+      quien && (state === "thinking" || state === "speaking") ? `${base} · ${quien}` : base;
   }
 
   function setState(s) {

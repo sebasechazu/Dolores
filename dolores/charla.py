@@ -258,7 +258,7 @@ async def responder(texto: str, historial: list[tuple[str, str]], contexto: str 
             env=executor_env(),  # el entorno aislado de MiniMax: nunca las credenciales de Claude
             cli_path=find_claude_exe(),
         )
-        buffer, decidido = "", False  # las primeras letras se retienen: si dice ESCALAR no se habla nada
+        buffer, decidido, escalado = "", False, False  # las primeras letras se retienen: si dice ESCALAR no se habla nada
         async with asyncio.timeout(TIMEOUT_S):
             async with aclosing(query(prompt=_prompt(texto, historial, contexto), options=opciones)) as flujo:
                 async for msg in flujo:
@@ -268,19 +268,25 @@ async def responder(texto: str, historial: list[tuple[str, str]], contexto: str 
                                 and ev.get("delta", {}).get("type") == "text_delta":
                             trozo = ev["delta"]["text"]
                             if decidido:
-                                yield trozo
+                                if not escalado:
+                                    yield trozo
                                 continue
                             buffer += trozo
                             if _ya_se_sabe(buffer):
                                 decidido = True
                                 if escalada(buffer):
+                                    # Se lee hasta el final (son pocas letras) en vez de cortar: cerrar el flujo del
+                                    # SDK a la mitad dejaba errores de "async generator ignored GeneratorExit".
+                                    escalado = True
                                     print("[charla] MiniMax escaló el turno al cerebro", flush=True)
-                                    return
+                                    continue
                                 yield buffer
                     elif isinstance(msg, ResultMessage) and not msg.is_error:
                         u = getattr(msg, "usage", None)
                         if u is not None:  # el medidor del orbe cuenta lo de MiniMax como MiniMax
                             usage.add("minimax", usage.tokens_de(u))
+            if escalado:
+                return
             if not decidido and buffer and not escalada(buffer):  # respuesta más corta que "ESCALAR"
                 yield buffer
     except Exception as exc:  # sin red, clave vencida, límite del plan: que lo atienda el cerebro

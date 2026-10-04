@@ -101,6 +101,16 @@ def _agente_cerebro() -> str:
     return "minimax" if lowpower.is_on() else "claude"
 
 
+# Cada respuesta del historial lleva el autor de quien la dio: Chainlit busca el ícono en public/avatars por el
+# nombre del autor (minúsculas, espacios -> "_"), y así el ícono violeta, azul o naranja dice quién contestó.
+_AUTORES = {"claude": "Dolores Claude", "minimax": "Dolores MiniMax"}
+
+
+def _autor(agente: str) -> str:
+    """El autor de un mensaje según quién lo pensó; sin modelo (frase fija, comando) es Dolores a secas."""
+    return _AUTORES.get(agente, "Dolores")
+
+
 async def ui_state(state: str, caption: str | None = None, who: str = "dolores", ms: int = 0,
                    agent: str | None = None) -> None:
     """Estado para el orbe del navegador (public/dolores.js): idle | listening | thinking | speaking | error.
@@ -236,8 +246,9 @@ async def _responder_charla(texto: str, speak: bool) -> str:
     if charla.respuesta_fija(texto) is None and not charla.available():
         return ""  # sin clave no se toca el orbe ni se abre un mensaje vacío
     # una frase fija no usa ningún modelo (color neutro); lo demás lo piensa MiniMax (azul)
-    await ui_state("thinking", agent="" if charla.respuesta_fija(texto) is not None else "minimax")
-    reply = cl.Message(content="", author="Dolores")
+    agente = "" if charla.respuesta_fija(texto) is not None else "minimax"
+    await ui_state("thinking", agent=agente)
+    reply = cl.Message(content="", author=_autor(agente))
     speaker = _speaker() if speak else None
     crudo = ""
     enviado = ""
@@ -358,7 +369,7 @@ async def handle(text: str, speak: bool) -> None:
                 return
 
         await ui_state("thinking", agent=_agente_cerebro())  # piensa el cerebro: violeta, o azul en bajo consumo
-        reply = cl.Message(content="", author="Dolores")
+        reply = cl.Message(content="", author=_autor(_agente_cerebro()))
         speaker = _speaker() if speak else None
         brain, ui = brain_for(project, thread), _ui(reply, speaker)
         try:
