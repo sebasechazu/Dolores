@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-03T23:46:05Z
+last_sync: 2026-10-04T00:11:14Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -86,10 +86,11 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 |-------|----------|---------|------|-----------------|--------|
 | 2026-10-03 16:41 | C-0003 | `.venv\Scripts\python.exe selftest.py` | 1 | ok   permisos de agents.md: Dolores no escribe errors ni handoff | abierto |
 | 2026-10-03 20:15 | C-0001 | `minimax` | -1 | MiniMax bloqueado: El ejecutor no tiene shell ni herramienta de borrado de archivos / REVERTIDO: el código quedó como an | abierto |
+| 2026-10-03 21:11 | C-0001 | `minimax` | -1 | MiniMax tocó archivos fuera del contrato: ['tests/'] / REVERTIDO: el código quedó como antes. | abierto |
 <!-- DOLORES:END errors -->
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · app.py saluda con 'Hola.' y corta cuando el hablante no es reconocido | Aplicado al reiniciar.
-Archivos: app.py
+**C-0001** · failed · MiniMax tocó archivos fuera del contrato: ['tests/'] | REVERTIDO: el código quedó como antes.
+Archivos: pyproject.toml, requirements-dev.txt, tests/
 <!-- DOLORES:END handoff -->
