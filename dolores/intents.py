@@ -25,7 +25,7 @@ _GO = (
 # "Dolores, ...", "bueno, ...", "quiero que te ...", "podés ..." al principio de la frase
 _LEADING = re.compile(
     r"^(?:(?:dolores|dolor\s+es|dolo\s+res|hola|holis|hey|buenas(?:\s+(?:tardes|noches))?|buen\s+dia|buenos\s+dias|"
-    r"bueno|ok(?:ey)?|eh+|ah+|mm+|che|a\s+ver|por\s+favor|porfa)[\s,]+)+", re.I)
+    r"bueno|no(?= *,)|ok(?:ey)?|eh+|ah+|mm+|che|a\s+ver|por\s+favor|porfa)[\s,]+)+", re.I)
 _REQUEST = r"(?:(?:quiero|necesito)\s+que\s+|pod[eé]s\s+|puedes\s+|vas\s+a\s+)?(?:te\s+)?"
 
 # Crear un proyecto o adoptar una carpeta como proyecto (dolores/nuevo_proyecto.py). Dos formas:
@@ -87,7 +87,7 @@ _USAGE = re.compile(
     r"|\bc[oó]mo\s+vengo\s+de\s+(?:tokens|fichas|consumo)\b|\b(?:tokens|fichas)\s+(?:gastad|consumid|usad)\w*", re.I)
 USAGE_MAX_PALABRAS = 9
 _RESTART = re.compile(
-    r"^(?:/restart|(?:quiero\s+que\s+te\s+)?reinici(?:a(?:te|r(?:te)?)?|es)|reinicio|"
+    r"^(?:/restart|(?:quiero\s+que\s+te\s+)?reinici(?:a(?:te|r(?:te)?)?|es)|iniciate|reinicio|"
     r"aplica(?:r)?\s+(?:los\s+)?cambios|recarga(?:te|r)?)\b", re.I)
 _UNDO = re.compile(r"^(?:/undo|deshac[eé]|deshaz|revert[ií]|revierte)\s+(?:el\s+)?[uú]ltimo\s+cambio\b", re.I)
 # Abrir un programa, carpeta o sitio ("abrí Spotify"): solo si dolores/launcher.py lo encuentra en esta PC.

@@ -93,3 +93,9 @@ def test_recordatorio_repetido_no_se_duplica(tmp_path, monkeypatch):
     a = recordatorios.crear(AHORA + timedelta(hours=1), "entrar a Discord")
     b = recordatorios.crear(AHORA + timedelta(hours=1), "Entrar a discord")
     assert a == b and len(recordatorios.pendientes()) == 1
+
+
+def test_reiniciate_con_muletillas_y_mal_transcrito():
+    assert parse("No, reiníciate, Dolores.", False).kind == "restart"  # en modo charla también: los comandos van primero
+    assert parse("Iníciate Dolores.", False).kind == "restart"  # así lo oyó la transcripción
+    assert parse("no reiniciate", False).kind == "chat"  # un "no" sin coma sigue siendo negación
