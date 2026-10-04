@@ -46,7 +46,13 @@ _TRABAJO = re.compile(
     r"\b(?:arregl\w*|agreg\w*|anad\w*|cambi\w*|implement\w*|cre(?:a|ar|ame|e|es)|borr\w*|elimin\w*|modific\w*|"
     r"refactor\w*|corr(?:e|er|elo|ela|an)|compil\w*|commit\w*|push|deploy\w*|contrato\w*|test\w*|build|lint|"
     r"instal\w*|archivo\w*|codigo|funcion(?:es)?|clase\w*|modulo\w*|git|diff|linea\w*|migrac\w*|bug\w*|error\w*|"
-    r"revis\w*|analiz\w*|investig\w*|ejecut\w*|document\w*|escrib\w*|program\w*|desarroll\w*)\b")
+    r"revis\w*|analiz\w*|investig\w*|ejecut\w*|document\w*|escrib\w*|program\w*|desarroll\w*|"
+    r"adapt\w*|ajust\w*|reemplaz\w*|renombr\w*)\b")
+# "Hazlo", "hacelo", "adelante": aceptan lo que se acaba de proponer, y eso es trabajo aunque no nombre ninguno.
+# "Quiero que…" / "necesito que…" son pedidos. Todo esto va al cerebro, que sí ejecuta.
+_ORDEN = re.compile(
+    r"\b(?:haz(?:lo|la|me)?|hace(?:lo|la|me)?|hagamos|adelante|procede\w*|avanz\w+|mandalo|aplic\w+|"
+    r"quiero\s+que|necesito\s+que|me\s+gustaria\s+que|dale\s+nomas)\b")
 
 # Respuestas escritas a mano para lo que no hace falta pensar ni gastar: saludos, cómo está, quién es
 # y agradecimientos. Se compara el turno ENTERO ya normalizado (sin tildes, sin signos y sin la
@@ -177,7 +183,19 @@ def es_conversacion(texto: str, hay_contrato: bool = False, pregunta_abierta: bo
     if hay_contrato or pregunta_abierta:
         return False
     plano = re.sub(r"\s+", " ", _normalizar(texto or "")).strip()
-    return bool(plano) and not _TRABAJO.search(plano)
+    return bool(plano) and not _TRABAJO.search(plano) and not _ORDEN.search(plano)
+
+
+def bloque_charla_reciente(entradas: list[tuple[str, str]]) -> str:
+    """Lo que se habló con MiniMax desde la última vez que habló el cerebro, para que él también lo sepa.
+
+    Sin esto, "hazlo" o "eso" llegaban al cerebro sin saber a qué se referían: es otra sesión, sin esa charla."""
+    lineas = [f"{'Dolores' if rol == 'dolores' else 'Sebastián'}: {dicho.strip()[:400]}"
+              for rol, dicho in list(entradas or [])[-6:] if dicho and dicho.strip()]
+    if not lineas:
+        return ""
+    return ("<charla_reciente>\n(Esto lo habló Sebastián con la parte de charla de Dolores y lo contestó MiniMax; "
+            "tomalo como contexto de lo que sigue.)\n" + "\n".join(lineas) + "\n</charla_reciente>\n")
 
 
 def escalada(texto: str) -> bool:

@@ -484,6 +484,15 @@ def _ahorro():
     for dicho in ("Arreglá el error del login", "Agregá frases fijas de saludo", "Revisá el código de voice.py",
                   "Ejecutá los tests", "Hacé un commit"):
         assert charla.es_conversacion(dicho) is False, dicho
+    # aceptar o pedir un cambio es trabajo aunque no nombre ninguno: "hazlo" necesita un cerebro que ejecute
+    for dicho in ("Y podemos adaptar el orbe para que tome un color cuando usa Claude", "Hazlo, hazlo, hace eso.",
+                  "Quiero que el orbe cambie de color", "Dale, hacelo", "adelante"):
+        assert charla.es_conversacion(dicho) is False, dicho
+    assert charla.es_conversacion("quiero saber cómo estás") is True
+    # lo que se habló con MiniMax se le pasa al cerebro en su próximo turno (si no, "eso" no significa nada)
+    bloque = charla.bloque_charla_reciente([("sebas", "¿Podemos adaptar el orbe?"), ("dolores", "Sí, se puede.")])
+    assert "Sebastián: ¿Podemos adaptar el orbe?" in bloque and "Dolores: Sí, se puede." in bloque
+    assert charla.bloque_charla_reciente([]) == "" and charla.bloque_charla_reciente([("sebas", "  ")]) == ""
     assert charla.es_conversacion("sí, dale", hay_contrato=True) is False, "con un contrato esperando va al cerebro"
     assert charla.es_conversacion("claro", pregunta_abierta=True) is False, "la respuesta a su pregunta es del cerebro"
     # "¿con qué modelo me hablás?": respuesta fija, no una adivinanza de MiniMax (decía que era Claude)

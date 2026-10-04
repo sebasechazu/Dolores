@@ -336,6 +336,8 @@ async def handle(text: str, speak: bool) -> None:
                                                        pregunta_abierta=bool(st.get("pregunta_brain"))))
             if charla_on and (dicho := await _responder_charla(text, speak)):
                 _historial_charla().extend([("sebas", text), ("dolores", dicho)])
+                st.setdefault("para_cerebro", []).extend([("sebas", text), ("dolores", dicho)])
+                del st["para_cerebro"][:-6]  # solo lo último: es contexto, no la conversación entera
                 st["pregunta_brain"] = False
                 return
 
@@ -349,6 +351,8 @@ async def handle(text: str, speak: bool) -> None:
             else:
                 if switched := _state().pop("switched_from", None):
                     text = f'<project_switched from="{switched}"/>\n{text}'
+                if bloque := charla.bloque_charla_reciente(_state().pop("para_cerebro", [])):
+                    text = f"{bloque}{text}"  # el cerebro no vio lo que se habló con MiniMax: "hazlo" necesita su "eso"
                 dicho = await brain.handle_user(text, ui)
                 st = _state()
                 st["pregunta_brain"] = dicho.rstrip().endswith("?")  # su pregunta se contesta con el cerebro
