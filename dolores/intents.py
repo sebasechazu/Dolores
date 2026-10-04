@@ -6,8 +6,11 @@ La transcripción puede devolver voseo ("abrí"), tuteo ("abre"), infinitivo ("a
 from __future__ import annotations
 
 import re
+import time
 import unicodedata
 from dataclasses import dataclass
+
+from dolores import launcher
 
 # Verbos de "ir a un proyecto", en todas las formas que puede devolver la transcripción
 _GO = (
@@ -45,6 +48,9 @@ _RESTART = re.compile(
     r"^(?:/restart|(?:quiero\s+que\s+te\s+)?reinici(?:a(?:te|r(?:te)?)?|es)|reinicio|"
     r"aplica(?:r)?\s+(?:los\s+)?cambios|recarga(?:te|r)?)\b", re.I)
 _UNDO = re.compile(r"^(?:/undo|deshac[eé]|deshaz|revert[ií]|revierte)\s+(?:el\s+)?[uú]ltimo\s+cambio\b", re.I)
+# Abrir un programa ("abrí Spotify"): solo si el nombre está en la lista blanca de dolores/launcher.py.
+# El texto ya viene sin tildes, así que "abrí" y "abri" son lo mismo.
+_OPEN_APP = re.compile(rf"^(?:{_REQUEST})abrir?\w*\s+(?:el\s+|la\s+|los\s+|las\s+)?(?P<a>\S.*)$", re.I)
 # Modo bajo consumo: el cerebro pasa de Claude a MiniMax. Verbos en todas las formas (fold_accents).
 _LOWPOWER_OFF = re.compile(
     r"^(?:/normal|modo\s+(?:de\s+)?(?:consumo\s+)?normal"
@@ -90,11 +96,12 @@ ENROLL_MAX_ANTES = 3
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | restart | undo | lowpower_on | lowpower_off | usage | web_search | live | approve | reject | enroll_voice | chat
+    # | restart | undo | open_app | lowpower_on | lowpower_off | usage | web_search | live
+    # | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
     motor: str = ""  # solo web_search: "minimax" | "claude"
-    extra: str = ""  # solo live: la variante del dólar ("blue") o la ciudad del clima ("Córdoba")
+    extra: str = ""  # live: la variante del dólar ("blue") o la ciudad del clima ("Córdoba"); open_app: lo que se dice
 
 
 def _clean_name(arg: str) -> str:
@@ -224,6 +231,36 @@ def _vivo(t: str, text: str) -> tuple[str, str] | None:
     return None
 
 
+# Abrir un programa es una acción: la misma frase puede llegar dos veces al parser (el router y el resumen
+# de la charla) y no se quiere lanzar dos veces. Se recuerda lo último abierto por unos segundos.
+_APERTURAS: dict[str, tuple[float, launcher.Apertura]] = {}
+VENTANA_ANTIDUPLICADO_S = 10.0
+
+
+def _app_de(texto: str) -> str:
+    """La clave de la app en la lista blanca si la frase nombra una; '' si no nombra ninguna."""
+    if re.search(r"\bproyecto\b", texto, re.I):
+        return ""  # "abrí el proyecto FTN Tasks" es cambiar de proyecto, no abrir un programa
+    pedido = re.split(r"[.,;:!?¿¡]|\s+(?:por\s+favor|porfa|dale|ahora|ya)\b", texto.strip(), maxsplit=1, flags=re.I)[0]
+    pedido = re.sub(r"[^a-z0-9]+", "", pedido.lower())
+    for clave, app in launcher.WHITELIST.items():
+        if pedido and pedido in (clave, *app.aliases):
+            return clave
+    return ""
+
+
+def _abrir(nombre: str, texto: str) -> launcher.Apertura:
+    """Ejecuta la apertura (dolores/launcher.py) una sola vez por orden repetida."""
+    ahora = time.monotonic()
+    if (previa := _APERTURAS.get(texto)) and previa[0] > ahora - VENTANA_ANTIDUPLICADO_S:
+        return previa[1]  # ya se abrió en este mismo pedido: se repite la respuesta, no la acción
+    resultado = launcher.abrir_app(nombre)
+    if len(_APERTURAS) > 32:
+        _APERTURAS.clear()  # la memoria de esta es de segundos: no crece sin límite
+    _APERTURAS[texto] = (ahora, resultado)
+    return resultado
+
+
 def parse(text: str, pending_approval: bool) -> Intent:
     t = strip_leading(text)
     if pending_approval:
@@ -239,6 +276,9 @@ def parse(text: str, pending_approval: bool) -> Intent:
         return Intent("restart")
     if _UNDO.match(t):
         return Intent("undo")
+    # abrir un programa: solo si el nombre está permitido, y entonces ya quedó abierto
+    if (m := _OPEN_APP.match(t)) and (app := _app_de(m.group("a"))):
+        return Intent("open_app", app, extra=_abrir(app, text).hablado)
     if _LOWPOWER_OFF.match(t):
         return Intent("lowpower_off")
     if _LOWPOWER_ON.match(t):
