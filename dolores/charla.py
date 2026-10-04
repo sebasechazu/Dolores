@@ -133,9 +133,25 @@ _PREGUNTA = re.compile(r"\b(?:que|cual|quien|con\s+quien)\b")
 RESPUESTA_MODELO = "Para charlar uso MiniMax, así ahorro Claude. Claude entra cuando hay que planificar o tocar código."
 
 
+# Lo mismo sin nombrar un modelo: "¿con qué estás ejecutando esta conversación?", "¿qué modelo sos?".
+_MODELO_SIN_NOMBRE = re.compile(
+    r"\b(?:con|sobre|en)\s+que\s+(?:modelo|ia|cerebro|motor)\b"
+    r"|\bque\s+(?:modelo|ia|cerebro|motor)\s+(?:sos|eres|usas|estas|corres|tenes|tienes|hay)\b"
+    r"|\bcon\s+que\s+estas\s+(?:ejecutando|corriendo|funcionando|hablando|chateando|conversando|respondiendo)\b"
+    r"|\bsobre\s+que\s+(?:corres|funcionas|estas\s+(?:ejecutando|corriendo|funcionando))\b"
+    r"|\bque\s+estas\s+(?:usando|ejecutando|corriendo)\s+(?:para|en)\s+(?:esta|la|chatear|hablar|conversar)\b")
+
+
 def pregunta_por_el_modelo(plano: str) -> bool:
     """True si preguntan con qué modelo se está conversando (frase corta, ya normalizada)."""
-    return (len(plano.split()) <= 16 and bool(_MODELO_NOMBRE.search(plano)) and bool(_MODELO_VERBO.search(plano))
+    if len(plano.split()) > 16:
+        return False
+    if _MODELO_SIN_NOMBRE.search(plano):
+        # "ejecutando"/"corriendo" son parte de esta pregunta, no un pedido de trabajo; cualquier otra palabra
+        # de trabajo ("¿con qué modelo conviene escribir el contrato?") la manda al cerebro
+        sin_verbos = re.sub(r"\b(?:ejecut\w*|corr\w*|program\w*)\b", " ", plano)
+        return not _TRABAJO.search(sin_verbos)
+    return (bool(_MODELO_NOMBRE.search(plano)) and bool(_MODELO_VERBO.search(plano))
             and bool(_PREGUNTA.search(plano)) and not _TRABAJO.search(plano))
 
 

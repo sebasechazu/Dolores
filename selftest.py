@@ -489,7 +489,10 @@ def _ahorro():
     # "¿con qué modelo me hablás?": respuesta fija, no una adivinanza de MiniMax (decía que era Claude)
     for dicho in ("Y ahora qué estás usando para chatear conmigo, Minimax o Cloud?", "¿Con qué modelo me estás hablando, Claude o MiniMax?"):
         assert charla.respuesta_fija(dicho) == charla.RESPUESTA_MODELO, dicho
-    for dicho in ("¿Podés usar MiniMax para investigarlo?", "usá Claude para revisar el código", "Estoy usando Claude para programar"):
+    for dicho in ("¿Puedes decirme con qué estás ejecutando esta conversación?", "¿Con qué modelo me hablás?", "¿Qué modelo sos?"):
+        assert charla.respuesta_fija(dicho) == charla.RESPUESTA_MODELO, dicho  # aunque no nombren a ningún modelo
+    for dicho in ("¿Con qué modelo conviene escribir el contrato?", "¿Podés ejecutar el autotest?",
+                  "¿Podés usar MiniMax para investigarlo?", "usá Claude para revisar el código", "Estoy usando Claude para programar"):
         assert charla.respuesta_fija(dicho) is None, dicho
     assert charla.respuesta_fija("Dime quién eres Dolores.") == "Soy Dolores, tu asistente."
     # ESCALAR: nada se habla y el cerebro toma el turno
