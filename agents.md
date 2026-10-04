@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-04T00:18:03Z
+last_sync: 2026-10-04T00:19:50Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -95,6 +95,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0005** · failed · MiniMax bloqueado: El archivo a editar no existe; hay que rehacer C-0004 primero | REVERTIDO: el código quedó como antes.
-Archivos: —
+**C-0006** · ok · pytest agregado y tests de intents.parse y quick.match creados | Aplicado al reiniciar.
+Archivos: pyproject.toml, requirements-dev.txt, tests/
 <!-- DOLORES:END handoff -->
