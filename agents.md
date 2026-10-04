@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-04T00:30:48Z
+last_sync: 2026-10-04T00:32:00Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -97,6 +97,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · failed · Agregué 5 tests de casos límite en test_intents.py y test_quick.py | REVERTIDO: el código quedó como antes.
+**C-0002** · ok · Agregué 4 tests límite en test_intents.py y 1 en test_quick.py | Aplicado al reiniciar.
 Archivos: tests/test_intents.py, tests/test_quick.py
 <!-- DOLORES:END handoff -->
