@@ -7,6 +7,7 @@
     preparing: "Preparando…",
     listening: "Te escucho",
     thinking: "Pensando…",
+    searching: "Buscando en internet…",
     executing: "Ejecutor trabajando",
     speaking: "Hablando",
     error: "Problema",
@@ -238,7 +239,7 @@
       if (Date.now() < speakingUntil) { afterSpeech = next; return; }  // no cortar el audio en curso
       agent = "";  // escuchando o en reposo: nadie piensa
     }
-    if (next === "thinking" || next === "executing") {
+    if (next === "thinking" || next === "searching" || next === "executing") {
       const el = document.querySelector("#dolores-stage .cap-dolores");
       if (el) el.dataset.turn = "closed";
     }

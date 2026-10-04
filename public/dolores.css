@@ -80,6 +80,9 @@
 [data-state="listening"] #dolores-orb { animation: breathe 3.2s ease-in-out infinite; }
 [data-state="listening"] #dolores-orb::before { animation: breathe 3.2s ease-in-out infinite; opacity: .8; }
 [data-state="thinking"] #dolores-orb::after { opacity: 1; animation: spin 1.1s linear infinite; }
+/* Buscando en internet: barrido lento en sentido contrario al spin, con anillo que respira como un radar */
+[data-state="searching"] #dolores-orb::after { opacity: 1; animation: sweep 2.6s linear infinite reverse; }
+[data-state="searching"] #dolores-orb::before { animation: searching-halo 1.6s ease-in-out infinite; opacity: .85; }
 /* MiniMax editando un contrato: el color verde lo pone data-agent="executor"; acá, anillo veloz y halo pulsando */
 [data-state="executing"] #dolores-orb::after { opacity: 1; animation: spin .6s linear infinite; }
 [data-state="executing"] #dolores-orb::before { animation: executing-halo .9s ease-in-out infinite; opacity: .9; }
@@ -100,9 +103,17 @@
 @keyframes speak { to { transform: scale(1.08); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes executing-halo { 50% { transform: scale(1.12); opacity: .5; } }
+@keyframes sweep { to { transform: rotate(-360deg); } }
+@keyframes searching-halo {
+  0% { transform: scale(.96); opacity: .85; }
+  50% { transform: scale(1.1); opacity: .45; }
+  100% { transform: scale(.96); opacity: .85; }
+}
 @media (prefers-reduced-motion: reduce) {
   #dolores-orb, #dolores-orb::before, #dolores-orb::after { animation: none !important; }
   [data-state="executing"] #dolores-orb::after { opacity: 1; }
+  [data-state="searching"] #dolores-orb::after { opacity: 1; }
+  [data-state="searching"] #dolores-orb::before { opacity: .85; }
 }
 
 #dolores-stage .status {

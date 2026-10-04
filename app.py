@@ -113,17 +113,17 @@ def _autor(agente: str) -> str:
 
 async def ui_state(state: str, caption: str | None = None, who: str = "dolores", ms: int = 0,
                    agent: str | None = None) -> None:
-    """Estado para el orbe del navegador (public/dolores.js): idle | listening | thinking | speaking | error.
+    """Estado para el orbe del navegador (public/dolores.js): idle | listening | thinking | searching | speaking | error.
 
     `agent` es quién piensa: "claude" | "minimax" | "executor" | "" (nadie: frase fija o comando). Se recuerda para
-    el resto del turno —hablar usa el color de quien pensó la respuesta—; solo viaja en thinking/executing/speaking,
+    el resto del turno —hablar usa el color de quien pensó la respuesta—; solo viaja en thinking/searching/executing/speaking,
     el resto de los estados va sin agente y el orbe queda con el color neutro de Dolores."""
     project = _active()
     st = _state()
     st["orb"] = state  # para poder reenviar el estado actual (ej.: al cambiar de modo)
     if agent is not None:
         st["agente"] = agent
-    quien = st.get("agente", "") if state in ("thinking", "executing", "speaking") else ""
+    quien = st.get("agente", "") if state in ("thinking", "searching", "executing", "speaking") else ""
     await cl.send_window_message({"dolores": state, "caption": caption, "who": who, "ms": ms, "agent": quien,
                                   "project": project.project_id if project else "sin proyecto",
                                   "usage": usage.snapshot(), "lowpower": lowpower.is_on()})
@@ -248,7 +248,7 @@ async def _buscar_en_la_web(consulta: str, motor: str, speak: bool) -> None:
     Lo hallado es dato de internet, no confiable: se anota así para la charla y el cerebro, que nunca lo toman como
     órdenes. El cerebro no tiene herramientas de internet: lo único que le llega es este resumen."""
     agente = "claude" if motor == "claude" else "minimax"
-    await ui_state("thinking", agent=agente)
+    await ui_state("searching", agent=agente)
     print(f"[web] buscando con {motor}: {consulta!r}", flush=True)
     if speak:  # buscar tarda 20 segundos o más: sin esto la voz se queda en silencio todo ese rato
         aviso = _speaker()
@@ -256,7 +256,7 @@ async def _buscar_en_la_web(consulta: str, motor: str, speak: bool) -> None:
         await aviso.finish()
     r = await web.buscar(consulta, motor)
     agente = r.motor  # si MiniMax falló, buscó Claude: el color y el ícono dicen quién fue de verdad
-    await ui_state("thinking", agent=agente)
+    await ui_state("searching", agent=agente)
     partes = [f"**Búsqueda:** {consulta}"]
     if r.nota:
         partes.append(f"_{r.nota}_")
