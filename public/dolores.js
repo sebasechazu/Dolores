@@ -14,10 +14,7 @@
     restarting: "Reiniciando…",
     back: "Volví · tocá para seguir",
   };
-  const MAZE = `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-    <path d="M32 6 A26 26 0 1 1 9.5 19"/><path d="M14 32 A18 18 0 1 0 32 14"/>
-    <path d="M42 32 A10 10 0 1 1 32 22"/><path d="M32 6 V14 M9.5 19 L16.5 23 M32 22 V26"/>
-    <circle cx="32" cy="32" r="2.5" fill="currentColor" stroke="none"/></svg>`;
+  const ORB_IMG = `<img src="/public/orbe.webp" alt="" draggable="false">`;
 
   let state = "idle";
   let lowpower = false;        // MiniMax piensa en vez de Claude: el orbe se ve azul
@@ -82,7 +79,7 @@
     stage.dataset.state = state;
     stage.innerHTML = `
       <div class="project"></div>
-      <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" style="color:hsl(var(--primary-foreground))">${MAZE}</button>
+      <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" >${ORB_IMG}</button>
       <div class="status" aria-live="polite"></div>
       <div class="captions" aria-live="polite">
         <div class="cap-user"></div>

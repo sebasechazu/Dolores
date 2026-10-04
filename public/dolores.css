@@ -208,3 +208,24 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
   font-size: 11px; letter-spacing: .1em; text-transform: uppercase;
   color: hsl(var(--muted-foreground) / .55); font-variant-numeric: tabular-nums;
 }
+
+/* ---------- orbe = render de vidrio (public/orbe.webp) ----------
+   La imagen ya trae su propio volumen y brillo: se quita el vidrio CSS. El render es naranja (tono 18) y el tinte del
+   agente llega por --ph, así que hue-rotate lo lleva a violeta/azul/verde con la misma transición suave. */
+#dolores-orb {
+  background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  border-radius: 50%; padding: 0;
+}
+#dolores-orb:focus-visible { box-shadow: 0 0 0 3px hsl(var(--ring)); }
+#dolores-orb img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none;
+  filter: hue-rotate(calc((var(--ph) - 378) * 1deg));
+}
+[data-state="speaking"] #dolores-orb { box-shadow: none; }
+[data-state="speaking"] #dolores-orb img { filter: hue-rotate(calc((var(--ph) - 378) * 1deg)) brightness(1.18) saturate(1.15); }
+[data-state="thinking"] #dolores-orb img, [data-state="executing"] #dolores-orb img {
+  animation: orb-swirl 6s linear infinite;
+}
+[data-state="executing"] #dolores-orb img { animation-duration: 2.4s; }
+@keyframes orb-swirl { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #dolores-orb img { animation: none !important; } }

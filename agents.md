@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-04T10:38:37Z
+last_sync: 2026-10-04T10:41:56Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -101,6 +101,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Se agregó el resumen de la historia de Dolores en Identidad y voz | Aplicado al reiniciar.
+**C-0001** · ok · Se agregó indicación de presentarse en primera persona al preguntar quién es | Aplicado al reiniciar.
 Archivos: prompts/dolores_system.md
 <!-- DOLORES:END handoff -->
