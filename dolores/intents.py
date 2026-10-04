@@ -10,7 +10,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 
-from dolores import launcher
+from dolores import launcher, recordatorios
 
 # Verbos de "ir a un proyecto", en todas las formas que puede devolver la transcripción
 _GO = (
@@ -47,8 +47,14 @@ _NUEVO_B2 = re.compile(
 # Recordatorios (dolores/recordatorios.py): "recordame mañana a las nueve que llame al médico", "avisame en dos horas…".
 # "Recordá que…" (sin "me") es otra cosa: guardar en la memoria. La fecha y la hora las entiende recordatorios.parsear.
 _RECORDAR = re.compile(
-    rf"^{_REQUEST}(?:record[aá]r?me|avis[aá]r?me|(?:hac[eé]r?|cre[aá]r?|pon[eé]r?|agend[aá]r?|anot[aá]r?|program[aá]r?)"
+    rf"^{_REQUEST}(?:record[aá]r?me|avis[aá]r?me|recuerd[aá]me|(?:hac[eé]r?|cre[aá]r?|pon[eé]r?|agend[aá]r?|anot[aá]r?|program[aá]r?)"
     r"(?:me|le)?\s+(?:un\s+)?recordatorio(?:\s+(?:para|de|que))?)\s*(?P<r>.*)$", re.I)
+# Las formas con cortesía: "me puedes recordar a las seis que…", "podés avisarme…", "quiero que me recuerdes…", "me avisás…".
+# Sin "me" ("podés recordar que me gusta el mate") puede ser memoria: ahí solo vale si la frase trae una fecha u hora.
+_RECORDAR_CORTES = re.compile(
+    r"^(?:(?P<m1>me\s+)?(?:pod[eé]s|puedes|podr[ií]as|podr[eé]s)\s+(?:record[aá]r|avis[aá]r|recordar|avisar)(?P<m2>me)?"
+    r"|(?:quiero|necesito)\s+que\s+(?P<m3>me)\s+(?:recuerdes|avises|record[eé]s)"
+    r"|(?P<m4>me)\s+(?:record[aá]s|avis[aá]s|recuerdas|avisas))\s+(?P<r>.+)$", re.I)
 _RECORDATORIOS_LISTA = re.compile(
     r"^(?:/recordatorios|.*\b(?:que|cuales)\s+(?:son\s+)?(?:mis\s+)?recordatorios\s+(?:tengo|hay|tenes|tenemos)\b.*"
     r"|(?:lista(?:me|r)?|decime|mostrame|leeme)\s+(?:mis\s+|los\s+)?recordatorios.*)$", re.I)
@@ -318,6 +324,10 @@ def parse(text: str, pending_approval: bool) -> Intent:
         return Intent("reminders_clear", (m.group("f") or "").strip())
     if _RECORDATORIOS_LISTA.match(t):
         return Intent("reminders_list")
+    if (m := _RECORDAR_CORTES.match(t)) and (any(m.group(g) for g in ("m1", "m2", "m3", "m4"))
+                                              or recordatorios.parsear(m.group("r"))):
+        base = text.strip().rstrip(".!?¿¡ ")
+        return Intent("reminder", base[len(base) - len(m.group("r")):])
     if m := _RECORDAR.match(t):
         resto = m.group("r")
         base = text.strip().rstrip(".!?¿¡ ")

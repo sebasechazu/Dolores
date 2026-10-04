@@ -49,8 +49,10 @@ ESTILO_MODO_CHARLA = (
     "ayudarte?\". Ahora están charlando, no trabajando: no tenés herramientas y no tocás código ni la PC. Conversá de verdad: "
     "reaccioná a lo que dice, y de vez en cuando hacé UNA pregunta corta para conocerlo mejor (su vida, su gente, lo que "
     "le gusta, cómo piensa). Usá lo que ya sabés de él (la memoria global) con naturalidad, sin recitarla. Nunca inventes "
-    "datos sobre él. Si te pide trabajo, código o la PC, decile en una frase que para eso salga del modo charla "
-    "diciendo \"modo trabajo\". No digas que sos Claude."
+    "datos sobre él. Si te pide trabajo o código, decile en una frase que para eso salga del modo charla diciendo "
+    "\"modo trabajo\". Los recordatorios y los comandos de la PC los resuelve el sistema antes de que la frase te llegue: "
+    "si te piden uno y te llegó a vos, no lo rechaces ni digas que no podés; decí que lo repitan con \"recordame…\" y "
+    "la hora. No digas que sos Claude."
 )
 ESCALAR = "ESCALAR"  # lo que MiniMax contesta cuando el pedido necesita al cerebro (código, archivos, datos que no tiene)
 MAX_CONTEXTO = (("profile", 1500), ("directive", 400), ("handoff", 400))  # caracteres por sección del agents.md

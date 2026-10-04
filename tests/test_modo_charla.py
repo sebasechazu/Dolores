@@ -76,3 +76,20 @@ def test_modo_charla_frases():
     assert charla.es_charla_explicito("modo charla") == "on" and charla.es_charla_explicito("charlemos un rato") == "on"
     assert charla.es_charla_explicito("modo trabajo") == "off"
     assert charla.es_solo_orden("modo charla") and not charla.es_solo_orden("charlemos, hoy estoy cansado")
+
+
+def test_recordatorio_con_cortesia_y_horas_en_palabras():
+    assert parse("Me puedes recordar a las dieciocho horas que entre a Discord.", False) == \
+        Intent("reminder", "a las dieciocho horas que entre a Discord")
+    assert parse("podés avisarme mañana a las nueve que llame a mamá", False).kind == "reminder"
+    assert parse("quiero que me recuerdes el viernes a las seis que pague la luz", False).kind == "reminder"
+    assert parse("podés recordar que me gusta el mate", False).kind == "chat"  # sin hora ni "me": es memoria
+    cuando, que = recordatorios.parsear("a las dieciocho horas que entre a Discord", datetime(2026, 10, 4, 17, 27))
+    assert cuando == datetime(2026, 10, 4, 18, 0) and que == "entre a Discord"
+
+
+def test_recordatorio_repetido_no_se_duplica(tmp_path, monkeypatch):
+    monkeypatch.setattr(recordatorios, "PATH", tmp_path / "r.json")
+    a = recordatorios.crear(AHORA + timedelta(hours=1), "entrar a Discord")
+    b = recordatorios.crear(AHORA + timedelta(hours=1), "Entrar a discord")
+    assert a == b and len(recordatorios.pendientes()) == 1
