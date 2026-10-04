@@ -1,7 +1,8 @@
 /* Dolores — interfaz solo de voz. El chat de Chainlit queda como historial secundario. */
 
 /* Sin teclado: el compositor queda montado (su atajo "P" maneja el micrófono) pero invisible */
-#message-composer { display: none !important; }
+/* El compositor aparece solo con el historial abierto (clase que pone dolores.js): ahí se suben imágenes y se escribe. */
+body:not(.dolores-historial) #message-composer { display: none !important; }
 
 #dolores-stage {
   position: fixed; inset: 0; z-index: 40;

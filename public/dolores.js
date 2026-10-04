@@ -147,7 +147,9 @@
     const stage = document.getElementById("dolores-stage");
     const meters = document.getElementById("dolores-meters");
     if (!meters || !stage) return;
-    meters.classList.toggle("visible", stage.classList.contains("hidden"));
+    const historial = stage.classList.contains("hidden");
+    meters.classList.toggle("visible", historial);
+    document.body.classList.toggle("dolores-historial", historial);  // con el historial abierto se ve el compositor
   }
 
   function renderUsage(u) {

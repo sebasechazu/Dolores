@@ -9,3 +9,4 @@ webrtcvad-wheels  # resemblyzer pide webrtcvad, que en Windows exige compilar; e
 torch  # lo usa resemblyzer
 librosa  # lo usa resemblyzer
 scipy  # lo usa resemblyzer
+rapidocr  # OCR local de imágenes (dolores/vision.py); el modelo latino (7,5 MB) se descarga la primera vez y después funciona sin internet

@@ -680,6 +680,51 @@ def _snapshot_con_memoria_ignorada():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@check("imágenes: se leen en local (con tildes), los archivos falsos se rechazan y la subida es solo de imágenes")
+def _imagenes_en_local():
+    import asyncio
+    import shutil
+    import tomllib
+    from PIL import Image, ImageDraw, ImageFont
+    from dolores import vision
+    raiz = Path(__file__).resolve().parent
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        # una imagen con texto en español: el modelo latino tiene que conservar las tildes (el de chino/inglés las borraba)
+        try:
+            fuente = ImageFont.truetype("C:/Windows/Fonts/arial.ttf", 36)
+        except OSError:
+            fuente = ImageFont.load_default(36)
+        img = Image.new("RGB", (900, 220), "white")
+        dibujo = ImageDraw.Draw(img)
+        dibujo.text((30, 30), "Error 503: reintentá en unos minutos", fill="black", font=fuente)
+        dibujo.text((30, 110), "La cotización del dólar", fill="black", font=fuente)
+        img.save(tmp / "ok.png")
+        lectura = asyncio.run(vision.leer(tmp / "ok.png"))
+        assert lectura.ok and "503" in lectura.texto and "dólar" in lectura.texto and "reintentá" in lectura.texto, lectura
+        # lo que no sirve se rechaza con una frase hablable, nunca con un error técnico
+        (tmp / "falso.png").write_text("esto no es una imagen", encoding="utf-8")
+        (tmp / "grande.png").write_bytes(b"0" * (vision.MAX_BYTES + 1))
+        Image.new("RGB", (100, 100), "white").save(tmp / "vacia.png")
+        for nombre, ok, fragmento in (("falso.png", False, "no es una imagen"), ("grande.png", False, "pesa demasiado"),
+                                      ("no_existe.png", False, "No encontré"), ("vacia.png", True, "")):
+            r = asyncio.run(vision.leer(tmp / nombre))
+            assert r.ok is ok and fragmento in r.error and not r.texto, (nombre, r)
+            assert "Traceback" not in r.error and "\\" not in r.error, r.error
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    # La subida de archivos es solo de imágenes y con tope: nada más tiene por qué llegar a Dolores
+    config = tomllib.loads((raiz / ".chainlit" / "config.toml").read_text(encoding="utf-8"))["features"]["spontaneous_file_upload"]
+    assert config["enabled"] is True and config["accept"] and all(a.startswith("image/") for a in config["accept"]), config
+    assert config["max_size_mb"] <= 15 and config["max_files"] <= 4, config
+    # el compositor se muestra solo con el historial abierto, y el servidor lee las imágenes que llegan en el mensaje
+    css = (raiz / "public" / "dolores.css").read_text(encoding="utf-8")
+    assert "body:not(.dolores-historial) #message-composer { display: none !important; }" in css
+    assert "dolores-historial" in (raiz / "public" / "dolores.js").read_text(encoding="utf-8")
+    fuente_app = (raiz / "app.py").read_text(encoding="utf-8")
+    assert "_leer_imagenes" in fuente_app and '"image/"' in fuente_app and "vision.leer" in fuente_app
+
+
 @check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
 def _umbral_voz():
     from dolores import voice_id

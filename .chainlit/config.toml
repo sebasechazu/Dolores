@@ -56,8 +56,9 @@ reaction_on_message_received = false
 
 # Authorize users to spontaneously upload files with messages
 [features.spontaneous_file_upload]
-    # Interfaz solo de voz: no se adjuntan archivos (y evita el aviso de Chainlit 'Skipped "*/*"')
-    enabled = false
+    # Solo imágenes, desde el historial: Dolores lee el texto en esta PC (dolores/vision.py). Sin "*/*": es el
+    # aviso de Chainlit 'Skipped "*/*"', y nada que no sea una imagen tiene por qué llegar.
+    enabled = true
     # Define accepted file types using MIME types
     # Examples:
     # 1. For specific file types:
@@ -67,9 +68,9 @@ reaction_on_message_received = false
     # 3. For specific file extensions:
     #    accept = { "application/octet-stream" = [".xyz", ".pdb"] }
     # Note: Using "*/*" is not recommended as it may cause browser warnings
-    accept = ["*/*"]
-    max_files = 20
-    max_size_mb = 500
+    accept = ["image/png", "image/jpeg", "image/webp", "image/bmp"]
+    max_files = 4
+    max_size_mb = 15
 
 [features.audio]
     # Enable audio features
