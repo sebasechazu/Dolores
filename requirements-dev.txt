@@ -1,0 +1,2 @@
+# Dependencias de desarrollo (no entran en la instalación de runtime).
+pytest>=8.0

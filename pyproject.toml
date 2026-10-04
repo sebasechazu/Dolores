@@ -1,0 +1,6 @@
+# Metadatos mínimos: las dependencias de runtime viven en requirements.txt (uv + .venv).
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
