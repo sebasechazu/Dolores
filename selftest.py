@@ -596,6 +596,61 @@ def _memoria_fuera_de_git():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@check("búsqueda web: el investigador solo lee la web (nunca herramientas de acción); la orden exige nombrar internet")
+def _busqueda_web():
+    from dolores import intents, web
+    # El cerebro puede editar código, commitear y guardar memoria: el investigador, que lee páginas no confiables,
+    # no puede tener ninguna de esas herramientas ni los servidores de Dolores.
+    prohibidas = ("Bash", "Edit", "Write", "NotebookEdit", "Read", "Grep", "Glob", "mcp__dolores")
+    for motor in web.MOTORES:
+        assert set(web.HERRAMIENTAS_PERMITIDAS[motor]) <= {"WebSearch", "WebFetch", "mcp__minimax__web_search"}, motor
+        os.environ.setdefault("MINIMAX_API_KEY", "sk-cp-prueba")
+        o = web.opciones(motor)
+        todas = list(o.tools or []) + list(o.allowed_tools or [])
+        assert not [t for t in todas if t.startswith(prohibidas)], (motor, todas)
+        assert "dolores" not in (o.mcp_servers or {}), "el investigador no usa las herramientas de Dolores"
+        assert o.setting_sources == [] and o.max_turns, (motor, o.max_turns)
+    assert web.opciones("minimax").mcp_servers["minimax"]["args"][0] == "minimax-coding-plan-mcp"
+    # la orden: solo con internet/web/google; el código y los archivos son trabajo del cerebro
+    for dicho, consulta, motor in (
+            ("Buscá en internet cuál es la capital de Australia", "cuál es la capital de Australia", "minimax"),
+            ("Buscame en la web el precio del dólar hoy", "el precio del dólar hoy", "minimax"),
+            ("Buscá la receta de ñoquis en internet", "la receta de ñoquis", "minimax"),
+            ("Investigá a fondo en internet la historia del ajedrez", "la historia del ajedrez", "claude"),
+            ("Buscá en internet con Claude novedades de Python", "novedades de Python", "claude"),
+            ("Qué dice internet sobre el clima en Mendoza", "el clima en Mendoza", "minimax"),
+            ("Leé esta página https://example.com/nota", "https://example.com/nota", "claude")):
+        i = intents.parse(dicho, False)
+        assert (i.kind, i.arg, i.motor) == ("web_search", consulta, motor), (dicho, i)
+    for dicho in ("Buscá el error en el código", "Investigá a fondo el fallo del login", "Buscá en el archivo voice.py",
+                  "Buscá en internet", "abrí el proyecto turnero"):
+        assert intents.parse(dicho, False).kind != "web_search", dicho
+    # el lector tolera el markdown de MiniMax, saca otros alfabetos y recorta lo hablado
+    h, d = web.parsear("## HABLADO\n\nLa versión es **Python 3.14**, de 2025.\n\n## DETALLE\n\n- Salió en octubre.\n\n"
+                       "## FUENTES\n\n- Docs — https://docs.python.org")
+    assert h == "La versión es Python 3.14, de 2025." and d.startswith("- Salió en octubre."), (h, d)
+    assert "\n- Docs — https://docs.python.org" in d, d  # la primera fuente conserva su guion
+    assert web.parsear("HABLADO: El parliamentжден aprobó la ley.\nDETALLE: x")[0] == "El parliament aprobó la ley."
+    assert len(web.parsear("HABLADO: " + "palabra " * 60 + "\nDETALLE: x")[0].split()) <= web.MAX_PALABRAS_HABLADO
+    assert web.parsear("Canberra es la capital. Se fundó en 1913.")[0] == "Canberra es la capital."
+    assert web.parsear("") == ("", "")
+    # lo hablado se corta donde termina una idea, no a mitad de frase
+    largo = ("según el Censo 2022 del Instituto Nacional de Estadística, la ciudad de Mendoza tiene cerca de "
+             "1.027.849 habitantes, y las estimaciones más recientes mantienen esa cifra con pequeñas variaciones")
+    assert web._recortar(largo).endswith("habitantes."), web._recortar(largo)
+    assert web._recortar("palabra " * 40).endswith("…") and web._recortar("Es corta.") == "Es corta."
+    # el detalle y las fuentes salen de lo que devolvió el buscador, sin enlaces repetidos ni basura de otros alfabetos
+    from claude_agent_sdk import ToolResultBlock
+    crudo = ('{"organic": [{"title": "Canberra", "link": "https://en.wikipedia.org/wiki/Canberra", "snippet": "Capital de Australia жден."},'
+             ' {"title": "Repetida", "link": "https://en.wikipedia.org/wiki/Canberra", "snippet": "x"},'
+             ' {"title": "Sin enlace", "link": "no-es-un-enlace", "snippet": "y"}], "related_searches": []}')
+    resultados = web._resultados_de(ToolResultBlock(tool_use_id="t", content=[{"type": "text", "text": crudo}]))
+    assert [r["link"] for r in resultados] == ["https://en.wikipedia.org/wiki/Canberra"] * 2, resultados
+    detalle = web.detalle_de(resultados)
+    assert detalle.count("wikipedia.org") == 1 and "жден" not in detalle and detalle.startswith("Fuentes:"), detalle
+    assert web._resultados_de(ToolResultBlock(tool_use_id="t", content="no es json")) == [] and web.detalle_de([]) == ""
+
+
 @check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
 def _umbral_voz():
     from dolores import voice_id
