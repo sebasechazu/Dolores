@@ -20,6 +20,7 @@
 
   let state = "idle";
   let lowpower = false;        // MiniMax piensa en vez de Claude: el orbe se ve azul
+  let agent = "";              // quién piensa ahora: "claude" | "minimax" | "executor" | "" (el CSS lo traduce a color)
   let active = false;          // conversación de voz abierta
   let speakingUntil = 0;
   let afterSpeech = null;      // estado a mostrar cuando termine el audio
@@ -119,6 +120,7 @@
     if (!stage) return;
     stage.dataset.state = state;
     stage.dataset.lowpower = lowpower ? "1" : "0";  // public/dolores.css tiñe el orbe con esto
+    stage.dataset.agent = agent;                    // y con esto: violeta Claude, azul MiniMax, verde ejecutando
     stage.querySelector(".status").textContent = LABELS[state] || "";
   }
 
@@ -214,11 +216,13 @@
 
     if (next === "speaking") {
       speakingUntil = Math.max(Date.now(), speakingUntil) + (msg.ms || 0);
+      if (msg.agent !== undefined) agent = msg.agent || "";  // habla con el color de quien pensó la respuesta
       setState("speaking");
       clearTimeout(speechTimer);
       speechTimer = setTimeout(() => {
         const el = document.querySelector("#dolores-stage .cap-dolores");
         if (el) el.dataset.turn = "closed";
+        agent = "";  // terminó de hablar: vuelve al color neutro de Dolores
         setState(afterSpeech || (active ? "listening" : "idle"));
         afterSpeech = null;
       }, speakingUntil - Date.now());
@@ -228,11 +232,13 @@
       if (next === "listening") { active = true; clearTimeout(connectTimer); }
       if (next === "idle") active = false;
       if (Date.now() < speakingUntil) { afterSpeech = next; return; }  // no cortar el audio en curso
+      agent = "";  // escuchando o en reposo: nadie piensa
     }
     if (next === "thinking" || next === "executing") {
       const el = document.querySelector("#dolores-stage .cap-dolores");
       if (el) el.dataset.turn = "closed";
     }
+    if (next !== "listening" && next !== "idle") agent = msg.agent || "";  // pensando/ejecutando: color de quien trabaja
     setState(next);
   });
 

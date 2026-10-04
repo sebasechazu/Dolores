@@ -96,11 +96,25 @@ def _activate(project: Project) -> None:
 
 # ------------------------------------------------------------------ voz de salida y estado del orbe
 
-async def ui_state(state: str, caption: str | None = None, who: str = "dolores", ms: int = 0) -> None:
-    """Estado para el orbe del navegador (public/dolores.js): idle | listening | thinking | speaking | error."""
+def _agente_cerebro() -> str:
+    """Quién piensa cuando trabaja el cerebro: Claude, o MiniMax si está el modo bajo consumo."""
+    return "minimax" if lowpower.is_on() else "claude"
+
+
+async def ui_state(state: str, caption: str | None = None, who: str = "dolores", ms: int = 0,
+                   agent: str | None = None) -> None:
+    """Estado para el orbe del navegador (public/dolores.js): idle | listening | thinking | speaking | error.
+
+    `agent` es quién piensa: "claude" | "minimax" | "executor" | "" (nadie: frase fija o comando). Se recuerda para
+    el resto del turno —hablar usa el color de quien pensó la respuesta—; solo viaja en thinking/executing/speaking,
+    el resto de los estados va sin agente y el orbe queda con el color neutro de Dolores."""
     project = _active()
-    _state()["orb"] = state  # para poder reenviar el estado actual (ej.: al cambiar de modo)
-    await cl.send_window_message({"dolores": state, "caption": caption, "who": who, "ms": ms,
+    st = _state()
+    st["orb"] = state  # para poder reenviar el estado actual (ej.: al cambiar de modo)
+    if agent is not None:
+        st["agente"] = agent
+    quien = st.get("agente", "") if state in ("thinking", "executing", "speaking") else ""
+    await cl.send_window_message({"dolores": state, "caption": caption, "who": who, "ms": ms, "agent": quien,
                                   "project": project.project_id if project else "sin proyecto",
                                   "usage": usage.snapshot(), "lowpower": lowpower.is_on()})
 
@@ -130,7 +144,7 @@ def _ui(reply: cl.Message, speaker: voice.Speaker | None) -> UIHooks:
             step.input = contract
             step.output = contract["objective"]
         if contract["risk"] != "high":
-            await ui_state("executing", "Ejecutor trabajando")
+            await ui_state("executing", "Ejecutor trabajando", agent="executor")  # MiniMax editando: verde
 
     async def on_report(report: ExecutionReport) -> None:
         fail = report.first_failure
@@ -141,7 +155,7 @@ def _ui(reply: cl.Message, speaker: voice.Speaker | None) -> UIHooks:
             )
             if fail:
                 step.is_error = True
-        await ui_state("thinking")
+        await ui_state("thinking", agent=_agente_cerebro())  # terminó el Ejecutor: vuelve a pensar el cerebro
 
     return UIHooks(on_text, on_contract, on_report)
 
@@ -221,7 +235,8 @@ async def _responder_charla(texto: str, speak: bool) -> str:
     """Responde la charla con una frase fija o con MiniMax, sin gastar del cerebro. "" si no habló nada."""
     if charla.respuesta_fija(texto) is None and not charla.available():
         return ""  # sin clave no se toca el orbe ni se abre un mensaje vacío
-    await ui_state("thinking")
+    # una frase fija no usa ningún modelo (color neutro); lo demás lo piensa MiniMax (azul)
+    await ui_state("thinking", agent="" if charla.respuesta_fija(texto) is not None else "minimax")
     reply = cl.Message(content="", author="Dolores")
     speaker = _speaker() if speak else None
     crudo = ""
@@ -253,6 +268,7 @@ async def _responder_charla(texto: str, speak: bool) -> str:
 
 async def handle(text: str, speak: bool) -> None:
     async with _state()["lock"]:  # voz y texto no se pisan
+        _state()["agente"] = ""  # un comando o una frase fija no usa modelo: color neutro (también al escribir)
         project = _active()
         thread = _thread(project) if project else None
         chatlog.log_turn(project.project_id if project else 'sin_proyecto', 'sebas', text)
@@ -316,7 +332,7 @@ async def handle(text: str, speak: bool) -> None:
 
         if intent.kind == "chat" and (q := quick.match(text)):  # consulta frecuente: sin IA
             print(f"[quick] {q.name}", flush=True)
-            await ui_state("thinking")
+            await ui_state("thinking", agent="")  # comando rápido: sin modelo
             return await say(await quick.execute(q, project, text), speak)
 
         # Charla: si el turno no es trabajo, lo contesta MiniMax (o una frase fija) y no va al cerebro.
@@ -341,7 +357,7 @@ async def handle(text: str, speak: bool) -> None:
                 st["pregunta_brain"] = False
                 return
 
-        await ui_state("thinking")
+        await ui_state("thinking", agent=_agente_cerebro())  # piensa el cerebro: violeta, o azul en bajo consumo
         reply = cl.Message(content="", author="Dolores")
         speaker = _speaker() if speak else None
         brain, ui = brain_for(project, thread), _ui(reply, speaker)
@@ -505,7 +521,7 @@ async def _on_turn(text: str, pcm: bytes) -> None:
     st = _state()
     st["ocupada"] = True  # mientras piensa y responde no escucha (on_audio_chunk descarta el audio)
     try:
-        await ui_state("thinking", text, who="user")
+        await ui_state("thinking", text, who="user", agent="")  # todavía no se sabe quién lo atiende
         await cl.Message(content=text, author="Vos", type="user_message").send()
         await handle(text, speak=True)
     finally:
