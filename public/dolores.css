@@ -160,11 +160,29 @@
 /* ---------- quién piensa: el color del orbe sigue al modelo ----------
    El servidor manda data-agent (public/dolores.js lo copia al escenario) y todo lo que usa --primary se tiñe junto:
    orbe, halo, anillo, texto del estado y el fondo. Sin agente (escuchando, reposo, respuestas sin modelo) queda el
-   naranja de Dolores. En bajo consumo piensa siempre MiniMax: el reposo también se ve azul. */
-[data-lowpower="1"] { --primary: 205 78% 50%; --ring: 205 78% 50%; }
-#dolores-stage[data-agent="claude"]   { --primary: 265 60% 64%; --ring: 265 60% 64%; }  /* violeta: Claude (cerebro) */
-#dolores-stage[data-agent="minimax"]  { --primary: 205 78% 50%; --ring: 205 78% 50%; }  /* azul: MiniMax (charla o bajo consumo) */
-#dolores-stage[data-agent="executor"] { --primary: 150 52% 44%; --ring: 150 52% 44%; }  /* verde: MiniMax editando un contrato */
+   naranja de Dolores. En bajo consumo piensa siempre MiniMax: el reposo también se ve azul.
+
+   Suave: un triplete HSL no se puede animar, pero tono, saturación y luminosidad registrados como números sí; el
+   escenario los transiciona y --primary se arma con ellos, así que todo cambia de color a la vez y sin saltos.
+   Los tonos están en una línea creciente (verde 150, azul 205, violeta 265, naranja 378 = 18°) para que cada paso
+   entre colores vecinos sea corto y no recorra el arcoíris: naranja <-> violeta pasa por el rojo y el magenta. */
+@property --ph { syntax: "<number>"; inherits: true; initial-value: 378; }
+@property --ps { syntax: "<percentage>"; inherits: true; initial-value: 72%; }
+@property --pl { syntax: "<percentage>"; inherits: true; initial-value: 52%; }
+#dolores-stage {
+  --ph: 378; --ps: 72%; --pl: 52%;  /* naranja de Dolores */
+  --primary: var(--ph) var(--ps) var(--pl);
+  --ring: var(--ph) var(--ps) var(--pl);
+  transition: opacity .35s cubic-bezier(.4, 0, .2, 1),
+              --ph .9s ease-in-out, --ps .9s ease-in-out, --pl .9s ease-in-out;
+}
+#dolores-stage[data-lowpower="1"]  { --ph: 205; --ps: 78%; --pl: 50%; }  /* bajo consumo: MiniMax piensa siempre */
+#dolores-stage[data-agent="claude"]   { --ph: 265; --ps: 60%; --pl: 64%; }  /* violeta: Claude (cerebro) */
+#dolores-stage[data-agent="minimax"]  { --ph: 205; --ps: 78%; --pl: 50%; }  /* azul: MiniMax (charla o bajo consumo) */
+#dolores-stage[data-agent="executor"] { --ph: 150; --ps: 52%; --pl: 44%; }  /* verde: MiniMax editando un contrato */
+@media (prefers-reduced-motion: reduce) {
+  #dolores-stage { transition: opacity .35s cubic-bezier(.4, 0, .2, 1); }  /* sin movimiento: el color cambia de una */
+}
 [data-lowpower="1"][data-state="idle"] #dolores-orb { filter: grayscale(.25) brightness(.85); }
 
 /* ---------- medidores de uso local: discretos, arriba del pie; solo con el historial abierto ---------- */
