@@ -87,7 +87,8 @@ _USAGE = re.compile(
     r"|\bc[oó]mo\s+vengo\s+de\s+(?:tokens|fichas|consumo)\b|\b(?:tokens|fichas)\s+(?:gastad|consumid|usad)\w*", re.I)
 USAGE_MAX_PALABRAS = 9
 _RESTART = re.compile(
-    r"^(?:/restart|(?:quiero\s+que\s+te\s+)?reinici(?:a(?:te|r(?:te)?)?|es)|iniciate|reinicio|"
+    r"^(?:/restart|(?:(?:quiero|necesito|tenes|tienes)\s+que\s+te\s+|(?:podes|puedes)\s+)?"
+    r"(?:reinici(?:a(?:te|r(?:te)?)?|es)|reniegate)|iniciate|reinicio|"
     r"aplica(?:r)?\s+(?:los\s+)?cambios|recarga(?:te|r)?)\b", re.I)
 _UNDO = re.compile(r"^(?:/undo|deshac[eé]|deshaz|revert[ií]|revierte)\s+(?:el\s+)?[uú]ltimo\s+cambio\b", re.I)
 # Abrir un programa, carpeta o sitio ("abrí Spotify"): solo si dolores/launcher.py lo encuentra en esta PC.
