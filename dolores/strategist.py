@@ -460,6 +460,8 @@ class Brain:
                       f"**{contract['contract_id']}** · {report.status} · {report.executor_summary}\n"
                       f"Archivos: {', '.join(report.files_changed) or '—'}")
         await self.ui.on_report(report)
+        if report.restart_required:  # automejora aceptada: se reinicia sola al terminar de hablar, sin pedir confirmación
+            self.thread.restart_request = True
         return report
 
 

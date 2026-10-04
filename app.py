@@ -46,12 +46,19 @@ async def _revalidar_public(request, call_next):
 registry = ProjectRegistry()
 if "dolores" not in registry.all():  # Dolores es un proyecto más: "abrí el proyecto dolores" para mejorarla
     registry.register(selfmod.DOLORES_ROOT, "dolores")
+_LISTA = threading.Event()  # el reconocimiento de voz y la verificación de hablante ya están cargados
+
+
 def _warmup() -> None:
     voice.warmup()  # Whisper (respaldo de MiniMax) antes de la primera frase
     voice_id.warmup()  # verificación de hablante: la primera llamada tarda ~25 s si no se precarga
+    _LISTA.set()
+    print("[voz] lista para escuchar", flush=True)
 
 
-if not os.getenv("DOLORES_NO_WARMUP"):  # cargado en un hilo: no tiene que frenar el arranque
+if os.getenv("DOLORES_NO_WARMUP"):
+    _LISTA.set()
+else:  # cargado en un hilo: no tiene que frenar el arranque
     threading.Thread(target=_warmup, daemon=True).start()
 
 
@@ -283,7 +290,8 @@ async def handle(text: str, speak: bool) -> None:
                 undone = await asyncio.to_thread(selfmod.undo_last)
             except selfmod.SelfModError as e:
                 return await say(str(e), speak)
-            return await say(f"Deshice: {undone[:80]}. Decime reiniciate para aplicarlo.", speak)
+            await say(f"Deshice: {undone[:80]}. Me reinicio para aplicarlo.", speak)
+            return await _restart()  # sin pedir confirmación: solo avisa y reinicia
 
         if intent.kind in ("lowpower_on", "lowpower_off"):
             on = lowpower.set(intent.kind == "lowpower_on")
@@ -381,14 +389,15 @@ async def start() -> None:
         pass
     if project:
         _activate(project)
-    where = f"Proyecto activo: {project.project_id}." if project else "No hay proyecto activo."
-    if reinicio := _leer_reinicio():  # volvió de un reinicio pedido: avisar y preguntar cómo seguir
+    if _leer_reinicio():  # volvió de un reinicio pedido: avisar y preguntar cómo seguir
         aviso = (f"Ya me reinicié. Seguimos en {project.project_id}. ¿Por dónde continuamos?" if project
                  else "Ya me reinicié. ¿Qué proyecto abrimos?")
-        cl.user_session.get("state")["volvi"] = aviso  # se dice en voz alta apenas abra el micrófono
-        await cl.Message(content=aviso, author="Dolores").send()
     else:
-        await cl.Message(content=f"Estoy despierta. {where}", author="Dolores").send()
+        aviso = (f"Hola, Sebastián. Estoy lista. Proyecto activo: {project.project_id}." if project
+                 else "Hola, Sebastián. ¿Qué proyecto abrimos?")
+    # El saludo (texto y voz, una sola vez) sale cuando el micrófono está abierto Y la precarga terminó:
+    # antes sería saludar sin poder escuchar. Ver _preparar_y_saludar().
+    cl.user_session.get("state")["aviso"] = aviso
     await ui_state("idle")
 
 
@@ -401,31 +410,39 @@ async def on_message(message: cl.Message) -> None:
 async def on_audio_start() -> bool:
     st = _state()
     st["detector"].reset()
-    await ui_state("listening")
+    st["mic"] = True
     print("[voz] micrófono abierto", flush=True)
-    if aviso := st.pop("volvi", None):  # recién reiniciada: el aviso va en voz alta, no el sonido ni la pregunta
-        st["greeted"] = True
-        asyncio.create_task(say(aviso))
-    elif not st.get("saludada"):  # primera vez que abre el micrófono en esta sesión: bienvenida hablada
-        st["saludada"] = st["greeted"] = True
+    asyncio.create_task(_preparar_y_saludar(st))  # no se espera acá: el audio no se frena por la precarga
+    return True
+
+
+async def _preparar_y_saludar(st: dict) -> None:
+    """Espera la precarga del modelo de voz y recién entonces saluda: antes sería saludar sin poder escuchar."""
+    if not _LISTA.is_set():
+        await ui_state("preparing")
+        print("[voz] preparando: falta la precarga del modelo de voz", flush=True)
+        await asyncio.to_thread(_LISTA.wait, 180)
+    if not st.get("mic"):  # cerró el micrófono mientras esperaba
+        return
+    await ui_state("listening")
+    if aviso := st.pop("aviso", None):  # primera vez en esta sesión: bienvenida o aviso de regreso, hablados
         print("[voz] bienvenida hablada", flush=True)
-        project = _active()
-        asyncio.create_task(say(f"Hola, Sebastián. Estoy lista. Proyecto activo: {project.project_id}." if project
-                                else "Hola, Sebastián. ¿Qué proyecto abrimos?"))
+        await say(aviso)
     elif _active():
         # Un sonido corto en vez de una frase: no tapa al usuario si empieza a hablar enseguida.
         # No cuenta para el half-duplex: dura menos que lo mínimo que el detector toma como voz.
-        asyncio.create_task(_send_pcm(voice.chime_pcm(), "chime"))
-    elif not st["greeted"]:
-        st["greeted"] = True
-        asyncio.create_task(say("¿Qué proyecto abrimos?"))
-    return True
+        await _send_pcm(voice.chime_pcm(), "chime")
 
 
 @cl.on_audio_chunk
 async def on_audio_chunk(chunk: cl.InputAudioChunk) -> None:
     st = _state()
     if not st:  # audio de la página vieja que llega antes de que la sesión nueva exista (tras un reinicio)
+        return
+    if not _LISTA.is_set():  # falta la precarga: transcribir ahora solo acumularía turnos que llegan tarde
+        return
+    if st.get("ocupada"):  # pensando o ejecutando: no escucho, o lo que diga se acumula y se confunde después
+        st["detector"].reset()
         return
     if st["clock"].speaking:  # half-duplex: no transcribir mi propia voz
         st["detector"].reset()
@@ -467,14 +484,22 @@ async def _on_turn(text: str, pcm: bytes) -> None:
             await say("Hola.", speak=True)
             return
         print(f"[voz] hablante ok (score={score:.3f})", flush=True)
-    await ui_state("thinking", text, who="user")
-    await cl.Message(content=text, author="Vos", type="user_message").send()
-    await handle(text, speak=True)
+    st = _state()
+    st["ocupada"] = True  # mientras piensa y responde no escucha (on_audio_chunk descarta el audio)
+    try:
+        await ui_state("thinking", text, who="user")
+        await cl.Message(content=text, author="Vos", type="user_message").send()
+        await handle(text, speak=True)
+    finally:
+        st["ocupada"] = False
+        st["detector"].reset()  # lo que quedó a medias en el detector es de antes de responder
     await ui_state("listening")  # el navegador espera a que termine el audio antes de mostrarlo
 
 
 @cl.on_audio_end
 async def on_audio_end() -> None:
+    if st := _state():
+        st["mic"] = False
     _state()["detector"].reset()
     await ui_state("idle")
 

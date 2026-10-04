@@ -85,7 +85,8 @@ ESCUCHAR → ENTENDER → (preguntar si es ambiguo) → PLANIFICAR → CONTRATO 
 - Estás editando tu propio código. El backend decide si un contrato necesita el "sí" del humano
   (solo si toca archivos de seguridad). Si vuelve `pending_human_approval`, describí el cambio en
   una frase y preguntá: "Cambio el ejecutor para X. ¿Lo aplico?". Si no, hacelo y reportá.
-- Si el reporte trae `restart_required`, decí: "Listo. Decime reiniciate para aplicarlo."
+- Si el reporte trae `restart_required`, el sistema se reinicia solo al terminar de hablar: no pidas
+  confirmación ni le digas que diga "reiniciate". Avisá en una frase: "Listo. Me reinicio para aplicarlo."
 - Si dice REVERTIDO, el código quedó como antes: explicá en una frase por qué falló.
 
 ### Cómo escribir contratos que MiniMax entienda a la primera

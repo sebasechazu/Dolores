@@ -4,6 +4,7 @@
   const LABELS = {
     idle: "Tocá para hablar",
     connecting: "Conectando…",
+    preparing: "Preparando…",
     listening: "Te escucho",
     thinking: "Pensando…",
     executing: "Ejecutor trabajando",
