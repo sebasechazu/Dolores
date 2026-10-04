@@ -651,6 +651,35 @@ def _busqueda_web():
     assert web._resultados_de(ToolResultBlock(tool_use_id="t", content="no es json")) == [] and web.detalle_de([]) == ""
 
 
+@check("automejora: el snapshot y el commit funcionan con la memoria ignorada (rompía TODA automejora)")
+def _snapshot_con_memoria_ignorada():
+    import subprocess
+    import shutil
+    from dolores import selfmod
+    raiz = selfmod.DOLORES_ROOT
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        selfmod.DOLORES_ROOT = tmp
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+        (tmp / "memoria").mkdir()
+        (tmp / "memoria" / "g.md").write_text("dato personal", encoding="utf-8")
+        (tmp / ".gitignore").write_text("memoria/\n", encoding="utf-8")
+        (tmp / "a.py").write_text("uno", encoding="utf-8")
+        # antes: `git add -- . :(exclude)memoria` fallaba con "The following paths are ignored" y toda automejora
+        # terminaba REJECTED con "Sin snapshot no hay automejora"
+        assert selfmod.snapshot("C-PRUEBA")
+        (tmp / "a.py").write_text("dos", encoding="utf-8")
+        assert selfmod.commit_all("cambio")
+        versionados = subprocess.run(["git", "ls-files"], cwd=tmp, capture_output=True, text=True).stdout.split()
+        assert "a.py" in versionados and not any(v.startswith("memoria") for v in versionados), versionados
+        # y "deshacé el último cambio" (revierte con _commit y preserva la memoria en disco)
+        undone = selfmod.undo_last()
+        assert undone and (tmp / "memoria" / "g.md").read_text(encoding="utf-8") == "dato personal"
+    finally:
+        selfmod.DOLORES_ROOT = raiz
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
 def _umbral_voz():
     from dolores import voice_id

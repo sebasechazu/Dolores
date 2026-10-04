@@ -58,8 +58,13 @@ def _git(*args: str) -> str:
     return r.stdout.strip()
 
 
-def _commit(message: str, paths: tuple[str, ...] = (".", f":(exclude){MEMORY_REL}")) -> str:
-    """Commitea solo `paths`. Por defecto todo MENOS la memoria: el código y lo aprendido van por separado."""
+def _commit(message: str, paths: tuple[str, ...] | None = None) -> str:
+    """Commitea solo `paths`. Por defecto todo MENOS la memoria: el código y lo aprendido van por separado.
+
+    Con la memoria en .gitignore no se le pide a git que la excluya: `git add -- . :(exclude)memoria` falla con
+    "The following paths are ignored" cuando esa ruta ya está ignorada, y eso rompía el snapshot de toda automejora."""
+    if paths is None:
+        paths = (".",) if memoria_ignorada() else (".", f":(exclude){MEMORY_REL}")
     _git("add", "-A", "--", *paths)
     if _git("diff", "--cached", "--name-only"):
         _git("-c", "user.name=Dolores", "-c", "user.email=dolores@localhost", "commit", "-q", "-m", message)
