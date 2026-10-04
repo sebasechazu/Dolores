@@ -24,11 +24,24 @@ def add(source: str, tokens: int | None) -> None:
 
 
 def tokens_de(u) -> int:
-    """Tokens de entrada + salida de un `usage` del SDK (llega como dict; acepta también un objeto)."""
+    """Tokens que el modelo procesó en una respuesta: entrada, salida y caché (escritura y lectura).
+
+    Antes se contaban solo entrada y salida, y la caché —que es casi todo el contexto de cada turno—
+    quedaba afuera: el medidor decía "2K" cuando el modelo había leído muchos más. `usage` llega del SDK
+    como dict; acepta también un objeto."""
     def campo(nombre: str) -> int:
         valor = u.get(nombre) if isinstance(u, dict) else getattr(u, nombre, 0)
         return valor if isinstance(valor, int) else 0
-    return campo("input_tokens") + campo("output_tokens")
+    return (campo("input_tokens") + campo("output_tokens")
+            + campo("cache_creation_input_tokens") + campo("cache_read_input_tokens"))
+
+
+def hablado(n: int) -> str:
+    """Un conteo de fichas dicho en voz alta: 850 -> "850", 2300 -> "2,3 mil", 12000 -> "12 mil"."""
+    if n < 1000:
+        return str(max(0, n))
+    miles = n / 1000
+    return f"{miles:.0f} mil" if miles >= 10 else f"{miles:.1f}".replace(".", ",").replace(",0", "") + " mil"
 
 
 def snapshot() -> dict[str, int]:

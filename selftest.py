@@ -464,6 +464,38 @@ def _escaneo_repos():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@check("ahorro de fichas: conversación a MiniMax con contexto liviano, trabajo al cerebro, medidor con caché")
+def _ahorro():
+    from dolores import charla, intents, usage
+    # el medidor cuenta también la caché (antes decía "2K" cuando el modelo había leído mucho más)
+    assert usage.tokens_de({"input_tokens": 10, "output_tokens": 20, "cache_creation_input_tokens": 300,
+                            "cache_read_input_tokens": 4000}) == 4330
+    assert usage.tokens_de(None) == 0 and usage.tokens_de({"input_tokens": "x"}) == 0
+    assert [usage.hablado(n) for n in (0, 850, 2000, 2300, 12000)] == ["0", "850", "2 mil", "2,3 mil", "12 mil"]
+    # consultas sin modelo
+    for dicho, tipo in (("¿Cuánto gasté?", "usage"), ("cuántos tokens usé hoy", "usage"), ("¿Qué proyectos tengo?", "list"),
+                        ("cuáles son los proyectos", "list"),
+                        ("Para ahorrar tokens podemos usar frases grabadas y un prompt especial para que gaste menos", "chat")):
+        assert intents.parse(dicho, False).kind == tipo, (dicho, intents.parse(dicho, False))
+    # quién conversa: MiniMax o el cerebro
+    for dicho in ("¿Qué te parece si mañana descansamos?", "¿Cuál es el objetivo del proyecto?", "ok",
+                  "Y qué opciones podemos hacer para bajar los tokens en la conversación"):
+        assert charla.es_conversacion(dicho) is True, dicho
+    for dicho in ("Arreglá el error del login", "Agregá frases fijas de saludo", "Revisá el código de voice.py",
+                  "Ejecutá los tests", "Hacé un commit"):
+        assert charla.es_conversacion(dicho) is False, dicho
+    assert charla.es_conversacion("sí, dale", hay_contrato=True) is False, "con un contrato esperando va al cerebro"
+    assert charla.es_conversacion("claro", pregunta_abierta=True) is False, "la respuesta a su pregunta es del cerebro"
+    # ESCALAR: nada se habla y el cerebro toma el turno
+    assert all(charla.escalada(t) for t in ("ESCALAR", " *Escalar*", "escalar."))
+    assert not any(charla.escalada(t) for t in ("Hola, Sebastián.", "Escalera", ""))
+    # el resumen para MiniMax es corto: ~600 tokens, no los 5000 de la sesión de Claude
+    from dolores.project_manager import ProjectRegistry
+    contexto = charla.contexto_proyecto(ProjectRegistry().resolve("dolores"))
+    assert 0 < len(contexto) <= 3200, len(contexto)
+    assert charla.contexto_proyecto(None) == ""
+
+
 @check("voz: el umbral de verificación es configurable y un valor inválido no rompe nada")
 def _umbral_voz():
     from dolores import voice_id

@@ -30,7 +30,17 @@ _SWITCH_PATH = re.compile(rf"^{_REQUEST}{_GO}\s+(?:a|al|en|el)?\s*(?P<c>[A-Za-z]
 _SWITCH_MAYBE = re.compile(rf"^{_REQUEST}{_GO}\s+(?:a\s+la|a|al|en|el|la)\s+(?P<d>.+)$", re.I)
 
 _WHERE = re.compile(r"^(?:/where|.*\b(?:en\s+qu[eé]\s+proyecto|d[oó]nde)\s+(?:estoy|estamos)\b.*)$", re.I)
-_LIST = re.compile(r"^(?:/projects|.*\blist[aá](?:me)?\s+(?:los\s+)?proyectos\b.*)$", re.I)
+_LIST = re.compile(
+    r"^(?:/projects|.*\blist[aá](?:me)?\s+(?:los\s+)?proyectos\b.*"
+    r"|.*\b(?:qu[eé]|cu[aá]les)\s+(?:son\s+(?:los\s+|mis\s+)?)?proyectos?\s+(?:hay|tengo|tenemos|conoc[eé]s|ten[eé]s|"
+    r"registrad\w+|disponibles)\b.*"
+    r"|.*\bcu[aá]les\s+son\s+(?:mis|los)\s+proyectos\b.*)$", re.I)
+# Cuánto se gastó en la sesión: se contesta con el medidor, sin modelo. Frase corta: una charla larga que
+# nombra los tokens de pasada ("para ahorrar tokens hagamos…") no es una pregunta de consumo.
+_USAGE = re.compile(
+    r"\bcu[aá]nt[oa]s?\s+(?:\w+\s+){0,2}(?:gast|consum|us)\w*|\bcu[aá]ntos\s+(?:tokens|fichas)\b"
+    r"|\bc[oó]mo\s+vengo\s+de\s+(?:tokens|fichas|consumo)\b|\b(?:tokens|fichas)\s+(?:gastad|consumid|usad)\w*", re.I)
+USAGE_MAX_PALABRAS = 9
 _RESTART = re.compile(
     r"^(?:/restart|(?:quiero\s+que\s+te\s+)?reinici(?:a(?:te|r(?:te)?)?|es)|reinicio|"
     r"aplica(?:r)?\s+(?:los\s+)?cambios|recarga(?:te|r)?)\b", re.I)
@@ -80,7 +90,7 @@ ENROLL_MAX_ANTES = 3
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | restart | undo | lowpower_on | lowpower_off | approve | reject | enroll_voice | chat
+    # | restart | undo | lowpower_on | lowpower_off | usage | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
 
@@ -134,6 +144,8 @@ def parse(text: str, pending_approval: bool) -> Intent:
         return Intent("where")
     if _LIST.match(t):
         return Intent("list")
+    if len(t.split()) <= USAGE_MAX_PALABRAS and _USAGE.search(t) and not _NEGADO.search(t):
+        return Intent("usage")
     if m := _SWITCH_MAYBE.match(t):
         return Intent("switch_maybe", _clean_name(m.group("d")))
     return Intent("chat", text)

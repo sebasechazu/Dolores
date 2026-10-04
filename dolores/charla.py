@@ -12,11 +12,13 @@ import asyncio
 import os
 import re
 import unicodedata
+from contextlib import aclosing
 
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, StreamEvent, query
 
-from . import usage
+from . import global_memory, usage
 from .executor import MINIMAX_MODEL, executor_env
+from .project_manager import read_section
 from .strategist import find_claude_exe
 
 TIMEOUT_S = 40  # una charla que se cuelga no puede dejar muda a la voz
@@ -27,9 +29,22 @@ ESTILO_SISTEMA = (
     "rioplatense (voseo), en primera persona. Todo lo que escribís se dice en voz alta: máximo 25 "
     "palabras, una o dos oraciones cortas, sin markdown, sin listas, sin código y sin palabras en "
     "inglés. Sin relleno: nada de \"¡Claro!\", \"Perfecto\" ni \"¿en qué puedo ayudarte?\". Ahora solo "
-    "charlás. No tenés a mano el proyecto, los archivos ni la memoria: si te piden algo de eso, "
-    "decí que lo vas a mirar con tu cerebro y no lo inventes."
+    "conversás: no tenés herramientas ni podés leer archivos. Te paso un resumen del proyecto: usalo "
+    "para contestar lo que ahí aparece. Si te piden hacer, cambiar, revisar o investigar algo del "
+    "código o de los archivos, o preguntan algo que el resumen no contesta, respondé exactamente una "
+    "sola palabra: ESCALAR. Nunca inventes datos del proyecto."
 )
+ESCALAR = "ESCALAR"  # lo que MiniMax contesta cuando el pedido necesita al cerebro (código, archivos, datos que no tiene)
+MAX_CONTEXTO = (("profile", 1500), ("directive", 400), ("handoff", 400))  # caracteres por sección del agents.md
+MAX_MEMORIA = 700
+
+# Pedidos de trabajo sobre el código: van directo al cerebro, sin gastar una llamada a MiniMax para que escale.
+# Corta a propósito: lo que no esté acá lo intenta MiniMax con el resumen del proyecto, y si no puede, ESCALAR.
+_TRABAJO = re.compile(
+    r"\b(?:arregl\w*|agreg\w*|anad\w*|cambi\w*|implement\w*|cre(?:a|ar|ame|e|es)|borr\w*|elimin\w*|modific\w*|"
+    r"refactor\w*|corr(?:e|er|elo|ela|an)|compil\w*|commit\w*|push|deploy\w*|contrato\w*|test\w*|build|lint|"
+    r"instal\w*|archivo\w*|codigo|funcion(?:es)?|clase\w*|modulo\w*|git|diff|linea\w*|migrac\w*|bug\w*|error\w*|"
+    r"revis\w*|analiz\w*|investig\w*|ejecut\w*|document\w*|escrib\w*|program\w*|desarroll\w*)\b")
 
 # Respuestas escritas a mano para lo que no hace falta pensar ni gastar: saludos, cómo está, quién es
 # y agradecimientos. Se compara el turno ENTERO ya normalizado (sin tildes, sin signos y sin la
@@ -120,15 +135,60 @@ def respuesta_fija(texto: str) -> str | None:
     return None
 
 
-def _prompt(texto: str, historial: list[tuple[str, str]]) -> str:
-    """El turno con la charla reciente, en texto: cada llamada a MiniMax arranca sin memoria."""
+def es_conversacion(texto: str, hay_contrato: bool = False, pregunta_abierta: bool = False) -> bool:
+    """True si el turno es conversación que puede llevar MiniMax en vez del cerebro. Determinista.
+
+    Va al cerebro: un contrato esperando respuesta, una pregunta que el cerebro le acaba de hacer al dueño
+    (la respuesta es de esa conversación) y cualquier pedido de trabajo sobre el código."""
+    if hay_contrato or pregunta_abierta:
+        return False
+    plano = re.sub(r"\s+", " ", _normalizar(texto or "")).strip()
+    return bool(plano) and not _TRABAJO.search(plano)
+
+
+def escalada(texto: str) -> bool:
+    """True si MiniMax contestó ESCALAR: el pedido necesita al cerebro y no hay que decir nada."""
+    return (texto or "").lstrip(" \t\r\n*\"'`_").upper().startswith(ESCALAR)
+
+
+def _ya_se_sabe(buffer: str) -> bool:
+    """Con tantos caracteres ya se puede distinguir 'ESCALAR' de una respuesta común."""
+    return len(buffer.lstrip(" \t\r\n*\"'`_")) >= len(ESCALAR)
+
+
+def contexto_proyecto(project) -> str:
+    """Resumen corto del proyecto para MiniMax (~600 tokens): lo que no tiene y el cerebro sí. Nunca falla."""
+    if project is None:
+        return ""
+    partes = [f"Proyecto activo: {project.project_id}."]
+    for nombre, tope in MAX_CONTEXTO:
+        try:
+            texto = read_section(project, nombre).strip()
+        except (OSError, ValueError):
+            texto = ""
+        if texto:
+            partes.append(f"[{nombre}]\n{texto[:tope]}")
+    try:
+        memoria = global_memory.render().strip()
+    except Exception:  # noqa: BLE001 — sin memoria se charla igual
+        memoria = ""
+    if memoria:
+        partes.append(memoria[:MAX_MEMORIA])
+    return "\n\n".join(partes)
+
+
+def _prompt(texto: str, historial: list[tuple[str, str]], contexto: str = "") -> str:
+    """El turno con la charla reciente y el resumen del proyecto: cada llamada a MiniMax arranca sin memoria."""
     previo = [f"{'Dolores' if rol == 'dolores' else 'Sebastián'}: {dicho}" for rol, dicho in list(historial or [])[-6:]]
     reciente = "Charla reciente:\n" + "\n".join(previo) + "\n\n" if previo else ""
-    return f"{reciente}Sebastián dice ahora: {texto}\nRespondé solo como Dolores, sin repetir su nombre."
+    resumen = f"Resumen del proyecto (solo lectura, no lo recites):\n{contexto}\n\n" if contexto else ""
+    return (f"{resumen}{reciente}Sebastián dice ahora: {texto}\n"
+            "Respondé solo como Dolores, sin repetir su nombre; o ESCALAR si corresponde.")
 
 
-async def responder(texto: str, historial: list[tuple[str, str]]):
-    """Genera la respuesta en streaming. Sin clave o ante un fallo, no dice nada y el cerebro toma el turno."""
+async def responder(texto: str, historial: list[tuple[str, str]], contexto: str = ""):
+    """Genera la respuesta en streaming. Sin clave, ante un fallo o si MiniMax contesta ESCALAR, no dice nada
+    y el cerebro toma el turno."""
     if (fija := respuesta_fija(texto)) is not None:
         yield fija  # saludos e identidad: sin red, sin demora y sin que invente
         return
@@ -146,16 +206,30 @@ async def responder(texto: str, historial: list[tuple[str, str]]):
             env=executor_env(),  # el entorno aislado de MiniMax: nunca las credenciales de Claude
             cli_path=find_claude_exe(),
         )
+        buffer, decidido = "", False  # las primeras letras se retienen: si dice ESCALAR no se habla nada
         async with asyncio.timeout(TIMEOUT_S):
-            async for msg in query(prompt=_prompt(texto, historial), options=opciones):
-                if isinstance(msg, StreamEvent):
-                    ev = msg.event
-                    if msg.parent_tool_use_id is None and ev.get("type") == "content_block_delta" \
-                            and ev.get("delta", {}).get("type") == "text_delta":
-                        yield ev["delta"]["text"]
-                elif isinstance(msg, ResultMessage) and not msg.is_error:
-                    u = getattr(msg, "usage", None)
-                    if u is not None:  # el medidor del orbe cuenta lo de MiniMax como MiniMax
-                        usage.add("minimax", usage.tokens_de(u))
+            async with aclosing(query(prompt=_prompt(texto, historial, contexto), options=opciones)) as flujo:
+                async for msg in flujo:
+                    if isinstance(msg, StreamEvent):
+                        ev = msg.event
+                        if msg.parent_tool_use_id is None and ev.get("type") == "content_block_delta" \
+                                and ev.get("delta", {}).get("type") == "text_delta":
+                            trozo = ev["delta"]["text"]
+                            if decidido:
+                                yield trozo
+                                continue
+                            buffer += trozo
+                            if _ya_se_sabe(buffer):
+                                decidido = True
+                                if escalada(buffer):
+                                    print("[charla] MiniMax escaló el turno al cerebro", flush=True)
+                                    return
+                                yield buffer
+                    elif isinstance(msg, ResultMessage) and not msg.is_error:
+                        u = getattr(msg, "usage", None)
+                        if u is not None:  # el medidor del orbe cuenta lo de MiniMax como MiniMax
+                            usage.add("minimax", usage.tokens_de(u))
+            if not decidido and buffer and not escalada(buffer):  # respuesta más corta que "ESCALAR"
+                yield buffer
     except Exception as exc:  # sin red, clave vencida, límite del plan: que lo atienda el cerebro
         print(f"[charla] MiniMax no respondió: {type(exc).__name__}: {exc}", flush=True)

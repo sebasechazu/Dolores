@@ -227,7 +227,8 @@ async def _responder_charla(texto: str, speak: bool) -> str:
     crudo = ""
     enviado = ""
     try:
-        async for trozo in charla.responder(texto, list(_historial_charla())):
+        contexto = charla.contexto_proyecto(_active())  # resumen liviano: MiniMax no tiene el proyecto
+        async for trozo in charla.responder(texto, list(_historial_charla()), contexto):
             crudo += trozo
             # La limpieza va sobre el texto ACUMULADO, no sobre cada pedazo: el modelo
             # transmite "Hola" / " Cl" / "au" y limpiar el pedazo le borraba el espacio (strip),
@@ -241,7 +242,8 @@ async def _responder_charla(texto: str, speak: bool) -> str:
                 await reply.stream_token(nuevo)
             enviado = limpio
     finally:
-        await reply.send()
+        if enviado.strip():  # si MiniMax escaló al cerebro no se manda un mensaje vacío
+            await reply.send()
         if speaker:
             await speaker.finish()
     if enviado.strip():
@@ -280,6 +282,11 @@ async def handle(text: str, speak: bool) -> None:
         if intent.kind == "list":
             names = ", ".join(registry.all()) or "ninguno"
             return await say(f"Proyectos registrados: {names}.", speak)
+
+        if intent.kind == "usage":  # el medidor del orbe, dicho en voz alta: sin modelo y sin gastar
+            u = usage.snapshot()
+            return await say(f"En esta sesión: Claude {usage.hablado(u['claude'])} y MiniMax "
+                             f"{usage.hablado(u['minimax'])} fichas.", speak)
 
         if intent.kind == "restart":
             await say("Me reinicio para aplicar los cambios. Vuelvo en unos segundos.", speak)
@@ -324,9 +331,12 @@ async def handle(text: str, speak: bool) -> None:
             if "modo_charla" in st:
                 charla_on = st["modo_charla"] is True
             else:
-                charla_on = charla.es_charla(text) or charla.respuesta_fija(text) is not None
+                charla_on = (charla.es_charla(text) or charla.respuesta_fija(text) is not None
+                             or charla.es_conversacion(text, hay_contrato=bool(thread.pending_contract),
+                                                       pregunta_abierta=bool(st.get("pregunta_brain"))))
             if charla_on and (dicho := await _responder_charla(text, speak)):
                 _historial_charla().extend([("sebas", text), ("dolores", dicho)])
+                st["pregunta_brain"] = False
                 return
 
         await ui_state("thinking")
@@ -339,7 +349,11 @@ async def handle(text: str, speak: bool) -> None:
             else:
                 if switched := _state().pop("switched_from", None):
                     text = f'<project_switched from="{switched}"/>\n{text}'
-                await brain.handle_user(text, ui)
+                dicho = await brain.handle_user(text, ui)
+                st = _state()
+                st["pregunta_brain"] = dicho.rstrip().endswith("?")  # su pregunta se contesta con el cerebro
+                if dicho.strip():  # MiniMax ve el hilo reciente si la charla sigue después
+                    _historial_charla().extend([("sebas", text), ("dolores", dicho.strip())])
         except Exception as e:  # sin login, límite del plan, etc.: avisar en vez de quedar mudos
             _log_error(e)
             await reply.stream_token(f"Perdí la conexión con mi cerebro: {type(e).__name__}: {e}")
