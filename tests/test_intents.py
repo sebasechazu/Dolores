@@ -107,3 +107,8 @@ def test_apagar_suspender_piden_confirmacion():
     assert parse("poné la pc en suspensión", False) == Intent("system_confirm", "suspender")
     assert parse("cancelá el apagado", False) == Intent("system", "cancelar_apagado")
     assert parse("apagá la luz", False).kind != "system_confirm"
+
+
+def test_apagar_el_sistema_con_vocativo_mal_transcrito():
+    assert parse("Dolor es apagar el sistema.", False) == Intent("system_confirm", "apagar")
+    assert parse("Dolores, apagá el sistema", False) == Intent("system_confirm", "apagar")

@@ -24,7 +24,7 @@ _GO = (
 )
 # "Dolores, ...", "bueno, ...", "quiero que te ...", "podés ..." al principio de la frase
 _LEADING = re.compile(
-    r"^(?:(?:dolores|hola|holis|hey|buenas(?:\s+(?:tardes|noches))?|buen\s+dia|buenos\s+dias|"
+    r"^(?:(?:dolores|dolor\s+es|dolo\s+res|hola|holis|hey|buenas(?:\s+(?:tardes|noches))?|buen\s+dia|buenos\s+dias|"
     r"bueno|ok(?:ey)?|eh+|ah+|mm+|che|a\s+ver|por\s+favor|porfa)[\s,]+)+", re.I)
 _REQUEST = r"(?:(?:quiero|necesito)\s+que\s+|pod[eé]s\s+|puedes\s+|vas\s+a\s+)?(?:te\s+)?"
 
@@ -260,7 +260,7 @@ _SISTEMA = (
                 r"|captura\s+de\s+pantalla|screenshot)"),
 )
 # Apagar y suspender piden un "sí" antes (app.py): kind "system_confirm". Exigen nombrar la máquina.
-_PC = r"(?:la\s+|el\s+|mi\s+|esta\s+)*(?:pc|compu|computadora|computador|equipo|maquina|ordenador)"
+_PC = r"(?:la\s+|el\s+|mi\s+|esta\s+)*(?:pc|compu|computadora|computador|equipo|maquina|ordenador|sistema)"
 _CONFIRMADAS = (
     ("apagar", rf"(?:apag[ae]r?(?:te)?|apagues|apagar|shutdown)\s+{_PC}"),
     ("suspender", rf"(?:(?:suspend[eé]r?|suspendas|dorm[ií]r?|durmamos)\s+{_PC}|(?:pon[eé]r?|ponga[sm]?)\s+{_PC}\s+en\s+(?:suspension|reposo|modo\s+suspension))"),
