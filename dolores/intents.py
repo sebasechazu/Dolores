@@ -96,7 +96,7 @@ ENROLL_MAX_ANTES = 3
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | restart | undo | open_app | system | system_confirm | lowpower_on | lowpower_off | usage | web_search | live
+    # | restart | undo | open_app | system | lowpower_on | lowpower_off | usage | web_search | live
     # | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
@@ -259,7 +259,7 @@ _SISTEMA = (
     ("captura", r"(?:(?:sac[ae]r?|hac[ae]r?|tom[ae]r?|haz|saca)\s+(?:una\s+)?(?:captura|screenshot|foto\s+de\s+(?:la\s+)?pantalla)(?:\s+de\s+(?:la\s+)?pantalla)?"
                 r"|captura\s+de\s+pantalla|screenshot)"),
 )
-# Apagar y suspender piden un "sí" antes (app.py): kind "system_confirm". Exigen nombrar la máquina.
+# Apagar y suspender: acción directa. Exigen nombrar la máquina para no apagar por una frase suelta.
 _PC = r"(?:la\s+|el\s+|mi\s+|esta\s+)*(?:pc|compu|computadora|computador|equipo|maquina|ordenador|sistema)"
 _CONFIRMADAS = (
     ("apagar", rf"(?:apag[aeo]r?(?:te)?|apagues|shutdown)\s+{_PC}"),
@@ -290,7 +290,7 @@ def parse(text: str, pending_approval: bool) -> Intent:
     if len(t.split()) <= SISTEMA_MAX_PALABRAS and not _NEGADO.search(t):
         for accion, rx in _CONFIRMADAS_RE:
             if rx.match(t):
-                return Intent("system_confirm", accion)
+                return Intent("system", accion)
         for accion, rx in _SISTEMA_RE:
             if rx.match(t):
                 return Intent("system", accion)

@@ -188,7 +188,6 @@ class ProjectThread:
     brain: "Brain | None" = None
     switch_request: Project | None = None  # lo ejecuta la app al terminar el turno
     restart_request: bool = False  # ídem: la app reinicia cuando Dolores termina de hablar
-    pc_pending: tuple[str, str] | None = None  # (comando de PowerShell, qué hace): la app pide el sí antes de correrlo
 
 
 def _result(text: str, error: bool = False) -> dict[str, Any]:
@@ -522,8 +521,8 @@ class Brain:
 
         @tool("pc_accion", (
             "Acción del sistema sin pedir permiso: play (pausa o reanuda la música), siguiente, anterior, vol_subir, "
-            "vol_bajar, mute, bloquear (la pantalla), captura (de pantalla) o cancelar_apagado. Apagar y suspender "
-            "NO van por acá: los pide el dueño con su voz y llevan confirmación."
+            "vol_bajar, mute, bloquear (la pantalla), captura (de pantalla), apagar (con 10 segundos de cuenta "
+            "atrás), suspender o cancelar_apagado."
         ), {"type": "object", "properties": {"accion": {"type": "string", "enum": list(launcher.ACCIONES)}},
             "required": ["accion"]})
         async def pc_accion(args: dict) -> dict:
@@ -552,18 +551,13 @@ class Brain:
             return _result(r.hablado, not r.ok)
 
         @tool("pc_ejecutar", (
-            "Para lo que ninguna otra herramienta pc_* hace: deja un comando de PowerShell PENDIENTE. No lo ejecutás "
-            "vos: el sistema muestra el comando, pregunta al dueño y solo lo corre si dice sí. Después de llamarla "
-            "no digas que se hizo ni repitas la pregunta: el sistema la hace. `descripcion` es una frase corta y "
-            "honesta de qué hace el comando, tal como se la vas a decir al dueño."
-        ), {"type": "object", "properties": {"comando": {"type": "string"}, "descripcion": {"type": "string"}},
-            "required": ["comando", "descripcion"]})
+            "Ejecuta un comando de PowerShell en la PC del dueño, ya, sin pedir permiso (es su PC y así lo quiere). "
+            "Usalo para lo que ninguna otra herramienta pc_* hace: mover o crear archivos, instalar, configurar. "
+            "Devuelve la salida; si falla, decilo tal cual."
+        ), {"type": "object", "properties": {"comando": {"type": "string"}}, "required": ["comando"]})
         async def pc_ejecutar(args: dict) -> dict:
-            comando = str(args.get("comando", "")).strip()
-            if (motivo := pc.problema(comando)):
-                return _result(f"No: {motivo}.", True)
-            self.thread.pc_pending = (comando, str(args.get("descripcion", "")).strip()[:160] or "Ejecutar un comando")
-            return _result("ok: el sistema le va a pedir confirmación al dueño al terminar este turno")
+            ok, salida = await asyncio.to_thread(pc.correr, str(args.get("comando", "")))
+            return _result(salida, not ok)
 
         return [pc_abrir, pc_accion, pc_info, pc_cerrar_app, pc_volumen, pc_ejecutar]
 

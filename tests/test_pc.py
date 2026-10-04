@@ -1,10 +1,10 @@
 from dolores import pc
 
 
-def test_comando_libre_rechaza_lo_destructivo():
-    assert pc.problema("Get-Date") is None
-    assert pc.problema("") and pc.problema("Remove-Item C:/x -Recurse") and pc.problema("git push origin main")
-    assert pc.ejecutar("rm -rf /").ok is False
+def test_correr_ejecuta_sin_filtros_y_devuelve_la_salida():
+    ok, salida = pc.correr("Write-Output hola")
+    assert ok and "hola" in salida
+    assert pc.correr("")[0] is False
 
 
 def test_info_tipos_y_cerrar_protegido():

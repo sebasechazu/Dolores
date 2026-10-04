@@ -225,15 +225,14 @@ def _captura() -> Apertura:
     return Apertura(True, "Captura guardada en Imágenes.")
 
 
-ACCIONES = ("play", "siguiente", "anterior", "vol_subir", "vol_bajar", "mute", "bloquear", "captura", "cancelar_apagado")
-# Estas dos no se ejecutan al instante: app.py pide un "sí" antes (confirmar_sistema).
-ACCIONES_CONFIRMADAS = {"apagar": "¿Apago la PC?", "suspender": "¿Suspendo la PC?"}
+ACCIONES = ("play", "siguiente", "anterior", "vol_subir", "vol_bajar", "mute", "bloquear", "captura", "apagar",
+            "suspender", "cancelar_apagado")
 PLAZO_APAGADO_S = 10  # el apagado arranca con cuenta atrás: "cancelá el apagado" lo frena
 
 
 def accion_sistema(accion: str) -> Apertura:
     """Ejecuta una acción del sistema de la lista fija. Nunca lanza excepción."""
-    if accion not in ACCIONES and accion not in ACCIONES_CONFIRMADAS:
+    if accion not in ACCIONES:
         return Apertura(False, "Eso no sé hacerlo.")
     if not hasattr(ctypes, "windll"):
         return Apertura(False, "Acá no puedo tocar el sistema: esto corre en Windows.")

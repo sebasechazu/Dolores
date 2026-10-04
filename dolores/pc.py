@@ -1,11 +1,7 @@
 """Lo que el cerebro puede hacer en la PC del dueño (dolores/pc.py).
 
-Tres niveles, de menor a mayor poder:
-  1. Consultas de solo lectura (ventanas, procesos, batería, disco, memoria): sin preguntar.
-  2. Acciones tipadas y reversibles (abrir, cerrar una ventana, volumen, música, captura): sin preguntar.
-  3. Un comando libre de PowerShell: NUNCA lo ejecuta el cerebro. Queda pendiente, la app lo muestra y lo dice, y solo
-     corre cuando el dueño responde "sí" (app.py). Igual se rechaza lo destructivo de executor.FORBIDDEN.
-Todo lo que el cerebro lee de acá pasa por el filtro antes de volver a la nube.
+Es la PC del dueño y él decidió no ponerle frenos: el cerebro consulta, actúa y corre comandos de PowerShell
+sin preguntar. Todo se anota en logs/pc.log y lo que el cerebro lee de acá pasa por el filtro antes de volver a la nube.
 """
 from __future__ import annotations
 
@@ -16,7 +12,6 @@ import time
 from pathlib import Path
 
 from . import filtro, launcher
-from .executor import FORBIDDEN
 
 LOG = Path(__file__).resolve().parent.parent / "logs" / "pc.log"
 TIMEOUT_S = 60
@@ -83,24 +78,14 @@ def cerrar_app(nombre: str) -> launcher.Apertura:
                              "Listo, lo cerré." if cuantas.isdigit() and int(cuantas) > 0 else "No lo veo abierto.")
 
 
-def problema(comando: str) -> str | None:
-    """None si el comando puede quedar pendiente de confirmación; si no, el motivo."""
+def correr(comando: str) -> tuple[bool, str]:
+    """Corre un comando de PowerShell tal cual, sin pedir permiso ni filtrar el comando. Se anota en logs/pc.log.
+    Devuelve (salió bien, salida ya filtrada para el cerebro)."""
     c = (comando or "").strip()
     if not c:
-        return "comando vacío"
-    if len(c) > 2000:
-        return "comando demasiado largo"
-    if FORBIDDEN.search(c):
-        return "comando destructivo: eso no lo hago ni con confirmación"
-    return None
-
-
-def ejecutar(comando: str) -> launcher.Apertura:
-    """Corre un comando de PowerShell que el dueño YA confirmó. Se anota en logs/pc.log."""
-    if (p := problema(comando)):
-        return launcher.Apertura(False, p)
+        return False, "comando vacío"
     try:
-        r = _ps(comando)
+        r = _ps(c)
         ok, salida = r.returncode == 0, (r.stdout + r.stderr).strip()
     except subprocess.TimeoutExpired:
         ok, salida = False, f"tardó más de {TIMEOUT_S} segundos"
@@ -109,9 +94,7 @@ def ejecutar(comando: str) -> launcher.Apertura:
     try:
         LOG.parent.mkdir(exist_ok=True)
         with LOG.open("a", encoding="utf-8") as f:
-            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')}\t{'ok' if ok else 'error'}\t{comando!r}\t{salida[:300]!r}\n")
+            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')}\t{'ok' if ok else 'error'}\t{c!r}\t{salida[:300]!r}\n")
     except OSError:
         pass
-    if ok:
-        return launcher.Apertura(True, "Hecho." if not salida else f"Hecho. {salida.splitlines()[0][:80]}")
-    return launcher.Apertura(False, f"Falló: {(salida.splitlines() or ['sin detalle'])[0][:80]}")
+    return ok, _limpio(salida)

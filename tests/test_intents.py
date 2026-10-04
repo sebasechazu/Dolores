@@ -100,21 +100,21 @@ def test_sistema_y_abrir():
     assert parse("abre el proyecto facturas", False) == Intent("switch", "facturas")
 
 
-def test_apagar_suspender_piden_confirmacion():
-    assert parse("apagá la pc", False) == Intent("system_confirm", "apagar")
-    assert parse("quiero que apagues la compu", False) == Intent("system_confirm", "apagar")
-    assert parse("suspendé la computadora", False) == Intent("system_confirm", "suspender")
-    assert parse("poné la pc en suspensión", False) == Intent("system_confirm", "suspender")
+def test_apagar_suspender_son_directos():
+    assert parse("apagá la pc", False) == Intent("system", "apagar")
+    assert parse("quiero que apagues la compu", False) == Intent("system", "apagar")
+    assert parse("suspendé la computadora", False) == Intent("system", "suspender")
+    assert parse("poné la pc en suspensión", False) == Intent("system", "suspender")
     assert parse("cancelá el apagado", False) == Intent("system", "cancelar_apagado")
-    assert parse("apagá la luz", False).kind != "system_confirm"
+    assert parse("apagá la luz", False).kind != "system"
 
 
 def test_apagar_el_sistema_con_vocativo_mal_transcrito():
-    assert parse("Dolor es apagar el sistema.", False) == Intent("system_confirm", "apagar")
-    assert parse("Dolores, apagá el sistema", False) == Intent("system_confirm", "apagar")
+    assert parse("Dolor es apagar el sistema.", False) == Intent("system", "apagar")
+    assert parse("Dolores, apagá el sistema", False) == Intent("system", "apagar")
 
 
 def test_apagar_en_indicativo():  # la transcripción devolvió "Apago el sistema." por "Apagá el sistema"
-    assert parse("Apago el sistema.", False) == Intent("system_confirm", "apagar")
-    assert parse("apaga la pc", False) == Intent("system_confirm", "apagar")
-    assert parse("suspendo la compu", False) == Intent("system_confirm", "suspender")
+    assert parse("Apago el sistema.", False) == Intent("system", "apagar")
+    assert parse("apaga la pc", False) == Intent("system", "apagar")
+    assert parse("suspendo la compu", False) == Intent("system", "suspender")

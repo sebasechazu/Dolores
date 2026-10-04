@@ -22,7 +22,7 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import (charla, chatlog, documentos, filtro, intents, launcher, lowpower, pc, quick, selfmod, semantica, usage, vision,
+from dolores import (charla, chatlog, documentos, filtro, intents, launcher, lowpower, quick, selfmod, semantica, usage, vision,
                      vivo, voice, voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
@@ -66,8 +66,6 @@ else:  # cargado en un hilo: no tiene que frenar el arranque
 
 
 # ------------------------------------------------------------------ estado de sesión
-
-CONFIRMACION_S = 20  # cuánto vale el sí a un apagado o una suspensión
 
 
 def _state() -> dict:
@@ -493,17 +491,7 @@ async def handle(text: str, speak: bool) -> None:
         project = _active()
         thread = _thread(project) if project else None
         chatlog.log_turn(project.project_id if project else 'sin_proyecto', 'sebas', text)
-        conf = _state().pop("confirmar", None)  # apagar/suspender esperan un sí; cualquier otra frase lo cancela
-        vigente = conf if conf and time.monotonic() < conf[1] else None
-        intent = intents.parse(text, pending_approval=bool(thread and thread.pending_contract) or bool(vigente))
-        if vigente and intent.kind in ("approve", "reject"):  # la pregunta más reciente es la que contesta el sí/no
-            if intent.kind == "reject":
-                return await say("Cancelado.", speak)
-            if vigente[0] == "shell":  # un comando que el cerebro dejó pendiente: corre solo con este sí
-                r = await asyncio.to_thread(pc.ejecutar, vigente[2])
-            else:
-                r = await asyncio.to_thread(launcher.accion_sistema, vigente[0])
-            return await say(r.hablado, speak)
+        intent = intents.parse(text, pending_approval=bool(thread and thread.pending_contract))
         print(f"[intent] {intent.kind} {intent.arg!r} <- {text!r}", flush=True)
 
         if intent.kind in ("switch", "switch_maybe", "list"):
@@ -538,10 +526,6 @@ async def handle(text: str, speak: bool) -> None:
             if not consulta:
                 return await say("¿Qué querés que busque en internet?", speak)
             return await _buscar_en_la_web(consulta, intent.motor, speak)
-
-        if intent.kind == "system_confirm":
-            _state()["confirmar"] = (intent.arg, time.monotonic() + CONFIRMACION_S)
-            return await say(launcher.ACCIONES_CONFIRMADAS[intent.arg], speak)
 
         if intent.kind in ("open_app", "system"):  # abrir programas y tocar el sistema: sin modelo y sin pedir permiso
             hacer = launcher.abrir if intent.kind == "open_app" else launcher.accion_sistema
@@ -644,13 +628,6 @@ async def handle(text: str, speak: bool) -> None:
         if thread.switch_request:  # Dolores pidió cambiar de proyecto (ya validado contra el registro)
             target, thread.switch_request = thread.switch_request, None
             await _switch_to(target, speak)
-
-        if thread.pc_pending:  # el cerebro dejó un comando pendiente: se muestra tal cual y se pide el sí
-            comando, descripcion = thread.pc_pending
-            thread.pc_pending = None
-            _state()["confirmar"] = ("shell", time.monotonic() + CONFIRMACION_S, comando)
-            await cl.Message(content=f"```powershell\n{comando}\n```", author="Dolores").send()
-            await say(f"{descripcion.rstrip('.')}. ¿Lo ejecuto?", speak)
 
         if thread.restart_request:  # Dolores pidió reiniciarse (ya avisó por voz)
             thread.restart_request = False
