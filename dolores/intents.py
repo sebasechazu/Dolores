@@ -262,8 +262,8 @@ _SISTEMA = (
 # Apagar y suspender piden un "sí" antes (app.py): kind "system_confirm". Exigen nombrar la máquina.
 _PC = r"(?:la\s+|el\s+|mi\s+|esta\s+)*(?:pc|compu|computadora|computador|equipo|maquina|ordenador|sistema)"
 _CONFIRMADAS = (
-    ("apagar", rf"(?:apag[ae]r?(?:te)?|apagues|apagar|shutdown)\s+{_PC}"),
-    ("suspender", rf"(?:(?:suspend[eé]r?|suspendas|dorm[ií]r?|durmamos)\s+{_PC}|(?:pon[eé]r?|ponga[sm]?)\s+{_PC}\s+en\s+(?:suspension|reposo|modo\s+suspension))"),
+    ("apagar", rf"(?:apag[aeo]r?(?:te)?|apagues|shutdown)\s+{_PC}"),
+    ("suspender", rf"(?:(?:suspend[eo]r?|suspendas|dorm[ií]r?|durmamos)\s+{_PC}|(?:pon[eé]r?|ponga[sm]?)\s+{_PC}\s+en\s+(?:suspension|reposo|modo\s+suspension))"),
 )
 _CONFIRMADAS_RE = [(a, re.compile(rf"^(?:{_REQUEST})(?:{p})$", re.I)) for a, p in _CONFIRMADAS]
 _SISTEMA_RE = [(a, re.compile(rf"^(?:{_REQUEST})(?:{p})$", re.I)) for a, p in _SISTEMA]

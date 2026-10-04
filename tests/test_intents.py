@@ -112,3 +112,9 @@ def test_apagar_suspender_piden_confirmacion():
 def test_apagar_el_sistema_con_vocativo_mal_transcrito():
     assert parse("Dolor es apagar el sistema.", False) == Intent("system_confirm", "apagar")
     assert parse("Dolores, apagá el sistema", False) == Intent("system_confirm", "apagar")
+
+
+def test_apagar_en_indicativo():  # la transcripción devolvió "Apago el sistema." por "Apagá el sistema"
+    assert parse("Apago el sistema.", False) == Intent("system_confirm", "apagar")
+    assert parse("apaga la pc", False) == Intent("system_confirm", "apagar")
+    assert parse("suspendo la compu", False) == Intent("system_confirm", "suspender")
