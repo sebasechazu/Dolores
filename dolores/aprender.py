@@ -34,13 +34,15 @@ SISTEMA = (
     "- tema: un tema del que hablaron, en 2 a 4 palabras (`tema: el viaje a Mendoza`). Hasta tres.\n"
     "- guardar: algo que Sebastián pidió expresamente que guardes o anotes (\"guardá esto\", \"anotá que…\", \"acordate de…\"), "
     "con sus palabras, sin sumar nada tuyo: `guardar: el cumpleaños de su madre es el 3 de mayo`.\n"
+    "- motivo: POR QUÉ Sebastián hace o elige algo, cuando él lo explicó (`motivo: Sebastián programa de noche porque "
+    "se concentra mejor`). Menos de 25 palabras, tercera persona.\n"
     "- recordar: algo que pidió que se le recuerde después, con fecha y hora en ISO local y el texto: "
     "`recordar: 2026-10-05T09:00 | llamar al médico`. Usá la fecha y hora de ahora que te paso para resolver "
     "\"mañana\", \"el viernes\", etc.\n"
     "No guardes nunca claves, contraseñas, números de tarjeta, rutas ni nada técnico de proyectos de código. "
     "No inventes ni deduzcas de más. Si no hay nada que guardar, respondé solo: NADA."
 )
-_CLAVES = ("dueño", "duenio", "dueno", "preferencias", "animo", "ánimo", "tema", "guardar", "recordar")
+_CLAVES = ("dueño", "duenio", "dueno", "preferencias", "animo", "ánimo", "tema", "guardar", "recordar", "motivo")
 _LINEA = re.compile(r"^\s*[-*]?\s*`?(?P<k>" + "|".join(_CLAVES) + r")`?\s*:\s*(?P<v>.+?)\s*$", re.I)
 
 
@@ -60,8 +62,9 @@ def guardar(hechos: list[tuple[str, str]], nombres_de_proyectos: list[str]) -> i
     nuevos = 0
     for clave, texto in hechos:
         try:
-            if clave in ("dueño", "preferencias"):
-                nuevos += global_memory.remember(clave, texto, nombres_de_proyectos) == "guardado"
+            if clave in ("dueño", "preferencias", "motivo"):
+                nuevos += global_memory.remember("dueño" if clave == "motivo" else clave, texto,
+                                                 nombres_de_proyectos) == "guardado"
             elif clave in ("animo", "tema"):
                 nuevos += diario.anotar(clave, texto)
             elif clave == "guardar":

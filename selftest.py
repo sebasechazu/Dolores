@@ -1370,3 +1370,11 @@ def _charla_memoria():
     historial = [("sebas", f"mensaje {i}") for i in range(30)]
     p = charla._prompt("hola", historial, "", modo_charla=True)
     assert "mensaje 29" in p and "mensaje 10" in p and "mensaje 9" not in p
+
+
+@check("charla: curiosidad por el porqué y la historia de Dolores")
+def _charla_curiosa():
+    from dolores import aprender, charla
+    assert "POR QUÉ" in charla.ESTILO_MODO_CHARLA and "Arnold" in charla.ESTILO_MODO_CHARLA
+    assert ("motivo", "Sebastián programa de noche porque se concentra mejor") in aprender.parsear(
+        "motivo: Sebastián programa de noche porque se concentra mejor")
