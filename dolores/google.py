@@ -30,6 +30,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/calendar.events",  # leer y crear eventos (no toca otros calendarios ni ajustes)
     "https://www.googleapis.com/auth/gmail.readonly",  # buscar y leer
     "https://www.googleapis.com/auth/gmail.send",  # enviar (siempre con tu "sí")
+    "https://www.googleapis.com/auth/tasks",  # tus listas de tareas (leer, agregar, completar)
 ]
 MAX_CUERPO = 3000  # caracteres de un mail que llegan a la IA
 MAX_RESULTADOS = 10
@@ -57,6 +58,15 @@ def autorizar() -> None:
     TOKEN.write_text(creds.to_json(), encoding="utf-8")
 
 
+def tiene_permiso(corto: str) -> bool:
+    """True si el token ya incluye ese permiso ("tasks", "gmail.send"…). Sin red. Un permiso nuevo exige volver a correr google_auth.py."""
+    try:
+        concedidos = json.loads(TOKEN.read_text(encoding="utf-8")).get("scopes") or []
+    except (OSError, ValueError):
+        return False
+    return any(str(c).endswith("/auth/" + corto) for c in concedidos)
+
+
 def _servicio(nombre: str, version: str):
     """El cliente de la API, con el token renovado si hizo falta."""
     from google.auth.transport.requests import Request
@@ -65,7 +75,7 @@ def _servicio(nombre: str, version: str):
 
     if not disponible():
         raise GoogleError("Google no está conectado. Corré google_auth.py una vez.")
-    creds = Credentials.from_authorized_user_file(str(TOKEN), SCOPES)
+    creds = Credentials.from_authorized_user_file(str(TOKEN))  # con los permisos que el token ya tiene: pedir más rompe la renovación
     if not creds.valid:
         if creds.expired and creds.refresh_token:
             creds.refresh(Request())
@@ -342,3 +352,84 @@ def resumen_del_dia(ahora: datetime | None = None) -> str:
     datos["resumen"] = ahora.date().isoformat()
     _guardar_avisados(datos)
     return " ".join(partes)
+
+
+# ------------------------------------------------------------------ tareas (Google Tasks)
+
+def _tasks():
+    if not tiene_permiso("tasks"):
+        raise GoogleError("Falta el permiso de tareas: corré google_auth.py de nuevo.")
+    return _servicio("tasks", "v1")
+
+
+def _lista_id(nombre: str = "") -> tuple[str, str]:
+    """(id, nombre) de la lista: la predeterminada si no se nombra; si no, la que contenga ese nombre."""
+    api = _tasks()
+    listas = api.tasklists().list(maxResults=100).execute().get("items", [])
+    if not listas:
+        raise GoogleError("No tenés listas de tareas.")
+    if not (nombre or "").strip():
+        return listas[0]["id"], listas[0].get("title", "tus tareas")
+    clave = _limpio(nombre, 80).lower()
+    for lista in listas:
+        if clave in str(lista.get("title", "")).lower():
+            return lista["id"], lista.get("title", nombre)
+    raise GoogleError(f"No encontré una lista llamada {nombre}.")
+
+
+def tareas(lista: str = "", maximo: int = 15) -> list[dict]:
+    """Las tareas pendientes (sin completar) de la lista."""
+    lista_id, _ = _lista_id(lista)
+    resp = _tasks().tasks().list(tasklist=lista_id, showCompleted=False, maxResults=max(1, min(maximo, 50))).execute()
+    return [t for t in resp.get("items", []) if t.get("status") != "completed" and (t.get("title") or "").strip()]
+
+
+def texto_tareas(ts: list[dict], vacio: str = "No tenés tareas pendientes.") -> str:
+    """Las tareas como frase corta para decir en voz alta."""
+    if not ts:
+        return vacio
+    partes = [_limpio(t.get("title"), 60) for t in ts[:6]]
+    resto = len(ts) - 6
+    return "; ".join(partes) + (f"; y {resto} más." if resto > 0 else ".")
+
+
+def resumen_tareas(lista: str = "") -> str:
+    """Respuesta directa a "¿qué tengo pendiente?": sin IA."""
+    return texto_tareas(tareas(lista), f"No tenés nada pendiente{(' en ' + lista) if lista else ''}.")
+
+
+def para_ia_tareas(lista: str = "") -> str:
+    filas = [f"- {_limpio(t.get('title'), 100)}" + (f" (para {t['due'][:10]})" if t.get("due") else "") for t in tareas(lista)]
+    return filtro.marcar(filtro.revisar("\n".join(filas) or "(sin tareas)"), "Google Tasks")
+
+
+def agregar_tarea(titulo: str, lista: str = "", fecha: str = "") -> str:
+    """Suma una tarea a la lista. fecha en ISO (2026-10-12) opcional."""
+    titulo = " ".join((titulo or "").split())[:200]
+    if not titulo:
+        raise GoogleError("¿Qué agrego?")
+    lista_id, nombre = _lista_id(lista)
+    cuerpo: dict = {"title": titulo}
+    if fecha:
+        try:
+            cuerpo["due"] = datetime.fromisoformat(str(fecha)[:10]).strftime("%Y-%m-%dT00:00:00.000Z")
+        except ValueError as e:
+            raise GoogleError("No entendí la fecha de la tarea.") from e
+    _tasks().tasks().insert(tasklist=lista_id, body=cuerpo).execute()
+    return f"Agregué {titulo} a {nombre}."
+
+
+def completar_tarea(fragmento: str, lista: str = "") -> str:
+    """Marca como hecha la tarea que contiene todas las palabras del fragmento (una sola: si hay dudas, pide precisar)."""
+    palabras = [p for p in re.split(r"\W+", _limpio(fragmento, 120).lower()) if p]
+    if not palabras:
+        raise GoogleError("¿Cuál tarea marco como hecha?")
+    lista_id, _ = _lista_id(lista)
+    candidatas = [t for t in tareas(lista, 50) if all(p in str(t.get("title", "")).lower() for p in palabras)]
+    if not candidatas:
+        raise GoogleError("No encontré esa tarea.")
+    if len(candidatas) > 1:
+        raise GoogleError("Hay varias tareas parecidas: decime cuál con más detalle.")
+    t = candidatas[0]
+    _tasks().tasks().patch(tasklist=lista_id, task=t["id"], body={"status": "completed"}).execute()
+    return f"Marqué como hecha: {_limpio(t.get('title'), 60)}."

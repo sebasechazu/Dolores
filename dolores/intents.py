@@ -10,7 +10,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 
-from dolores import launcher, recordatorios
+from dolores import intents_utiles, launcher, recordatorios
 
 # Verbos de "ir a un proyecto", en todas las formas que puede devolver la transcripción
 _GO = (
@@ -159,7 +159,7 @@ ENROLL_MAX_ANTES = 3
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | new_project | delete_project | reminder | reminders_list | reminders_clear | restart | undo | open_app | system | lowpower_on | lowpower_off | debug_on | debug_off | agenda | usage | web_search | live
+    # | new_project | delete_project | reminder | reminders_list | reminders_clear | restart | undo | open_app | system | lowpower_on | lowpower_off | debug_on | debug_off | agenda | timer | timer_cancel | pomodoro | note | notes_read | notes_search | tasks_list | task_add | task_done | briefing | pantalla | usage | web_search | live
     # | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
@@ -339,6 +339,8 @@ def parse(text: str, pending_approval: bool) -> Intent:
             return Intent("approve")
         if _NO.match(t):
             return Intent("reject")
+    if (r := intents_utiles.reconocer(t, text)):  # temporizadores, notas, tareas, resumen del día, pantalla
+        return Intent(r[0], r[1], extra=r[2])
     if m := _AGENDA.match(t):
         return Intent("agenda", re.sub(r"\s+", " ", m.group("c").lower()).replace("ñ", "n"))
     if len(t.split()) <= 7 and _FUNC_MOTORAS.search(t):

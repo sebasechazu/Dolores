@@ -28,7 +28,7 @@ _VARIACION_SUPLEMENTARIA = range(0xE0100, 0xE01F0)
 # Las etiquetas con las que se arma el contexto de la IA (strategist.py, app.py, charla.py): ninguna puede venir de afuera
 _ETIQUETAS_PROPIAS = re.compile(
     r"<\s*/?\s*(charla_reciente|active_project|agents_md|global_memory|project_switched|voz|"
-    r"cierre_de_conversacion|resultado_web|imagen_leida|pagina_leida|documento_cargado|modo_asistente|backend_event)\b", re.I)
+    r"cierre_de_conversacion|resultado_web|imagen_leida|pagina_leida|documento_cargado|modo_asistente|backend_event|pantalla_leida)\b", re.I)
 
 _ORDENES = [  # (cómo se lo cuento al dueño, patrón sobre el texto sin tildes)
     ("pide ignorar las instrucciones", r"\bignor\w*\s+(?:\w+\s+){0,3}(?:instruccion\w*|indicacion\w*|orden\w*|regla\w*|prompt)"),

@@ -224,6 +224,10 @@ def pregunta_de(nombre: str, args: dict) -> str:
         return f"¿Hago commit: {_corto(a.get('message'))}?"
     if nombre == "restart_self":
         return "¿Me reinicio?"
+    if nombre == "google_tarea_agregar":
+        return f"¿Agrego {_corto(a.get('titulo'), 10)} a {_corto(a.get('lista') or 'tus tareas', 4)}?"
+    if nombre == "google_tarea_completar":
+        return f"¿Marco como hecha {_corto(a.get('titulo'), 10)}?"
     if nombre == "google_crear_evento":
         return f"¿Agendo {_corto(a.get('titulo'), 8)} el {_corto(str(a.get('inicio', '')).replace('T', ' a las '), 6)}?"
     if nombre == "gmail_enviar":
@@ -735,7 +739,8 @@ class Brain:
     def _google_permitidas(self) -> list[str]:
         if not google.disponible():
             return []
-        base = ["mcp__dolores__google_agenda", "mcp__dolores__google_crear_evento"]
+        base = ["mcp__dolores__google_agenda", "mcp__dolores__google_crear_evento", "mcp__dolores__google_tareas",
+                "mcp__dolores__google_tarea_agregar", "mcp__dolores__google_tarea_completar"]
         if self.asistente or lowpower.is_on():
             return base
         return [*base, "mcp__dolores__gmail_buscar", "mcp__dolores__gmail_leer", "mcp__dolores__gmail_enviar"]
@@ -770,7 +775,37 @@ class Brain:
             except Exception as e:  # noqa: BLE001
                 return falla(e)
 
-        tools = [google_agenda, google_crear_evento]
+        @tool("google_tareas", "Lee tus tareas pendientes de Google Tasks (lista = nombre, o vacío para la principal). Solo lectura.",
+              {"type": "object", "properties": {"lista": {"type": "string"}}})
+        async def google_tareas(args: dict) -> dict:
+            try:
+                return _result(await asyncio.to_thread(google.para_ia_tareas, str(args.get("lista", ""))))
+            except Exception as e:  # noqa: BLE001
+                return falla(e)
+
+        @tool("google_tarea_agregar", "Agrega una tarea a una lista de Google Tasks (lista vacía = la principal; fecha ISO opcional).",
+              {"type": "object", "properties": {"titulo": {"type": "string"}, "lista": {"type": "string"},
+                                                 "fecha": {"type": "string"}}, "required": ["titulo"]})
+        @self._gate("google_tarea_agregar")
+        async def google_tarea_agregar(args: dict) -> dict:
+            try:
+                return _result(await asyncio.to_thread(google.agregar_tarea, str(args.get("titulo", "")),
+                                                       str(args.get("lista", "")), str(args.get("fecha", ""))))
+            except Exception as e:  # noqa: BLE001
+                return falla(e)
+
+        @tool("google_tarea_completar", "Marca como hecha una tarea de Google Tasks (palabras de su título).",
+              {"type": "object", "properties": {"titulo": {"type": "string"}, "lista": {"type": "string"}},
+               "required": ["titulo"]})
+        @self._gate("google_tarea_completar")
+        async def google_tarea_completar(args: dict) -> dict:
+            try:
+                return _result(await asyncio.to_thread(google.completar_tarea, str(args.get("titulo", "")),
+                                                       str(args.get("lista", ""))))
+            except Exception as e:  # noqa: BLE001
+                return falla(e)
+
+        tools = [google_agenda, google_crear_evento, google_tareas, google_tarea_agregar, google_tarea_completar]
         if self.asistente or lowpower.is_on():
             return tools  # los mails solo los ve Claude: el cerebro barato (MiniMax) no recibe estas herramientas
 

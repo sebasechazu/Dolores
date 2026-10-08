@@ -22,8 +22,8 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import (aprender, charla, chatlog, diario, documentos, filtro, google, intents, launcher, lowpower, nuevo_proyecto,
-                     quick, recordatorios, selfmod, semantica, usage, vision, vivo, voice, voice_id, web)
+from dolores import (aprender, charla, chatlog, diario, documentos, briefing, filtro, google, intents, launcher, lowpower, nuevo_proyecto,
+                     notas, pantalla, quick, recordatorios, selfmod, semantica, temporizadores, usage, vision, vivo, voice, voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
     Project, ProjectError, ProjectRegistry, load_last_project, repo_roots, save_last_project)
@@ -677,6 +677,52 @@ async def handle(text: str, speak: bool) -> None:
                 print(f"[google] {type(e).__name__}: {e}", flush=True)
                 return await say(str(e) if isinstance(e, google.GoogleError) else "No pude leer la agenda.", speak)
 
+        if intent.kind in ("timer", "timer_cancel", "pomodoro"):  # temporizadores: recordatorios con reglas fijas, sin IA
+            if intent.kind == "timer":
+                return await say(temporizadores.crear(int(intent.arg), intent.extra), speak)
+            if intent.kind == "pomodoro":
+                return await say(temporizadores.pomodoro(), speak)
+            n = recordatorios.borrar("Terminó el")
+            return await say(f"Cancelé {n}." if n else "No hay temporizadores activos.", speak)
+
+        if intent.kind in ("note", "notes_read", "notes_search"):  # notas rápidas, locales y sin IA
+            if intent.kind == "note":
+                try:
+                    return await say(notas.anotar(intent.arg), speak)
+                except ValueError as e:
+                    return await say(str(e), speak)
+            return await say(notas.ultimas() if intent.kind == "notes_read" else notas.buscar(intent.arg), speak)
+
+        if intent.kind in ("tasks_list", "task_add", "task_done"):  # Google Tasks, sin IA
+            if not google.disponible():
+                return await say("Google no está conectado. Mirá GOOGLE.md.", speak)
+            try:
+                if intent.kind == "tasks_list":
+                    frase = await asyncio.to_thread(google.resumen_tareas, intent.arg)
+                elif intent.kind == "task_add":
+                    frase = await asyncio.to_thread(google.agregar_tarea, intent.arg, intent.extra)
+                else:
+                    frase = await asyncio.to_thread(google.completar_tarea, intent.arg, intent.extra)
+                return await say(frase, speak)
+            except Exception as e:  # noqa: BLE001 — sin red, sin permiso o sin esa lista: se dice y se sigue
+                print(f"[google] tareas: {type(e).__name__}: {e}", flush=True)
+                return await say(str(e) if isinstance(e, google.GoogleError) else "No pude con las tareas.", speak)
+
+        if intent.kind == "briefing":  # el resumen del día: cada parte en su frase, sin IA
+            frases = await briefing.armar()
+            if not frases:
+                return await say("No tengo nada para resumir.", speak)
+            for frase in frases:
+                await say(frase, speak)
+            return
+
+        if intent.kind == "pantalla":  # lee la pantalla con OCR local; la pregunta sigue al cerebro (solo Claude)
+            await ui_state("thinking", agent="")
+            vista = await pantalla.leer()
+            if not vista.ok:
+                return await say(vista.error, speak)
+            _state()["pantalla_ctx"] = vista.texto
+
         if intent.kind == "debug_on":
             st = _state()
             if "debug_de" in st:
@@ -757,7 +803,7 @@ async def handle(text: str, speak: bool) -> None:
 
         # Charla: si el turno no es trabajo, lo contesta MiniMax (o una frase fija) y no va al cerebro.
         # approve/reject nunca entran acá: esos van siempre al cerebro.
-        if intent.kind not in ("approve", "reject"):
+        if intent.kind not in ("approve", "reject", "pantalla"):
             st = _state()
             if "modo_charla" in st:
                 charla_on = st["modo_charla"] is True
@@ -779,7 +825,8 @@ async def handle(text: str, speak: bool) -> None:
                 return
 
         # Modo asistente: piensa MiniMax (barato); Claude solo si lo pide ("con Claude") o si MiniMax falla.
-        barato = bool(thread.modo_asistente and not charla.pide_claude(text) and not charla.menciona_correo(text))
+        barato = bool(thread.modo_asistente and not charla.pide_claude(text) and not charla.menciona_correo(text)
+                      and intent.kind != "pantalla")  # el correo y la pantalla solo los ve Claude
         _state()["claude_forzado"] = bool(thread.modo_asistente and not barato)
         agente = "minimax" if (barato or lowpower.is_on()) else "claude"
         await ui_state("thinking", agent=agente)  # piensa el cerebro: violeta, o azul con MiniMax
@@ -792,6 +839,8 @@ async def handle(text: str, speak: bool) -> None:
                 text = f'<project_switched from="{switched}"/>\n{text}'
             if thread.modo_asistente:
                 text = f"{charla.AVISO_MODO_ASISTENTE}\n{text}"
+            if intent.kind == "pantalla" and (ctx := _state().pop("pantalla_ctx", "")):
+                text = f"<pantalla_leida>\n{ctx}\n</pantalla_leida>\n{text}"
             if bloque := charla.bloque_charla_reciente(_state().pop("para_cerebro", [])):
                 text = f"{bloque}{text}"  # el cerebro no vio lo que se habló con MiniMax: "hazlo" necesita su "eso"
             if doc := _contexto_documentos(pregunta, MAX_CONTEXTO_DOC_CEREBRO):
