@@ -368,3 +368,11 @@ _PIDE_CLAUDE = re.compile(r"\b(?:con|usa|usar|usando)\s+(?:claude|cloud|clod)\b|
 def pide_claude(texto: str) -> bool:
     """True si el dueño pide que lo piense Claude ("con Claude", "pensalo bien"): el modo asistente usa MiniMax por defecto."""
     return bool(_PIDE_CLAUDE.search(_normalizar(texto or "")))
+
+
+_CORREO = re.compile(r"\b(?:mails?|e mails?|emails?|correos?|gmail|bandeja)\b")
+
+
+def menciona_correo(texto: str) -> bool:
+    """True si el pedido toca el correo: eso lo atiende solo Claude (el contenido de tus mails no va a MiniMax)."""
+    return bool(_CORREO.search(_normalizar(texto or "")))

@@ -22,7 +22,7 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import (aprender, charla, chatlog, diario, documentos, filtro, intents, launcher, lowpower, nuevo_proyecto,
+from dolores import (aprender, charla, chatlog, diario, documentos, filtro, google, intents, launcher, lowpower, nuevo_proyecto,
                      quick, recordatorios, selfmod, semantica, usage, vision, vivo, voice, voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
@@ -479,6 +479,7 @@ async def _buscar_en_la_web(consulta: str, motor: str, speak: bool) -> None:
 _TAREAS: set = set()  # tareas en segundo plano: sin esta referencia Python las puede descartar a medio camino
 _PIDE_GUARDAR = re.compile(r"\b(?:guard[aá]\w*|anot[aá]\w*|acord[aá]te|record[aá]\w*|apunt[aá]\w*|no\s+te\s+olvid\w+)\b", re.I)
 RECORDATORIOS_CADA_S = 30
+GOOGLE_AVISOS_CADA_S = 120  # cada cuánto mira eventos próximos y mails importantes (una llamada corta a Google)
 
 
 def _segundo_plano(corrutina) -> None:
@@ -514,6 +515,19 @@ async def _vigia_recordatorios() -> None:
             raise
         except Exception as e:  # noqa: BLE001 — el vigía no puede morir por un fallo suelto
             print(f"[recordatorios] {type(e).__name__}: {e}", flush=True)
+        try:  # avisos de Google (eventos próximos, mails importantes), cada GOOGLE_AVISOS_CADA_S
+            ahora = time.monotonic()
+            if (google.disponible() and os.getenv("DOLORES_GOOGLE_AVISOS", "1") != "0"
+                    and ahora - st.get("google_avisos_t", 0) >= GOOGLE_AVISOS_CADA_S
+                    and st.get("orb") not in ("thinking", "searching", "executing", "speaking")):
+                st["google_avisos_t"] = ahora
+                for frase in await asyncio.to_thread(google.avisos_pendientes):
+                    async with st["lock"]:
+                        await say(frase, True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: no es motivo para callar el resto
+            print(f"[google] avisos: {type(e).__name__}: {e}", flush=True)
         await asyncio.sleep(RECORDATORIOS_CADA_S)
 
 
@@ -654,6 +668,15 @@ async def handle(text: str, speak: bool) -> None:
             await say(f"Deshice: {undone[:80]}. Me reinicio para aplicarlo.", speak)
             return await _restart()  # sin pedir confirmación: solo avisa y reinicia
 
+        if intent.kind == "agenda":  # la agenda de Google Calendar, sin IA
+            if not google.disponible():
+                return await say("Google no está conectado. Mirá GOOGLE.md.", speak)
+            try:
+                return await say(await asyncio.to_thread(google.resumen_agenda, intent.arg), speak)
+            except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: se dice y se sigue
+                print(f"[google] {type(e).__name__}: {e}", flush=True)
+                return await say(str(e) if isinstance(e, google.GoogleError) else "No pude leer la agenda.", speak)
+
         if intent.kind == "debug_on":
             st = _state()
             if "debug_de" in st:
@@ -716,7 +739,7 @@ async def handle(text: str, speak: bool) -> None:
 
         if project:  # modo asistente: el cerebro no hace nada en la PC sin el "sí" del dueño
             thread.modo_asistente = bool(_state().get("modo_charla"))
-            if not thread.modo_asistente:
+            if not thread.modo_asistente and thread.pending_accion and not thread.pending_accion.get("siempre"):
                 thread.pending_accion = None
 
         if not project:
@@ -756,7 +779,7 @@ async def handle(text: str, speak: bool) -> None:
                 return
 
         # Modo asistente: piensa MiniMax (barato); Claude solo si lo pide ("con Claude") o si MiniMax falla.
-        barato = bool(thread.modo_asistente and not charla.pide_claude(text))
+        barato = bool(thread.modo_asistente and not charla.pide_claude(text) and not charla.menciona_correo(text))
         _state()["claude_forzado"] = bool(thread.modo_asistente and not barato)
         agente = "minimax" if (barato or lowpower.is_on()) else "claude"
         await ui_state("thinking", agent=agente)  # piensa el cerebro: violeta, o azul con MiniMax

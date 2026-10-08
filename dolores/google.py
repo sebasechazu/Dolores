@@ -1,0 +1,324 @@
+"""Google Calendar y Gmail (dolores/google.py).
+
+Todo corre local con TU cuenta: el permiso (token) vive en memoria/google/, que git ignora y no sale de esta PC.
+Se autoriza una sola vez con `google_auth.py` (ver GOOGLE.md). Sin token, disponible() da False y Dolores sigue igual.
+
+Reglas de seguridad:
+  - Lo que viene de Google (mails, descripciones de eventos) lo escribió cualquiera: pasa por filtro.revisar() y se
+    entrega marcado como dato NO confiable. Un mail jamás es una orden.
+  - Escribir (crear un evento, enviar un mail) nunca lo hace esta capa por su cuenta: el cerebro lo deja pendiente y
+    solo corre cuando Sebastián dice "sí" por voz (strategist._gate con siempre=True).
+  - El contenido de los mails solo lo ve Claude: el cerebro barato (MiniMax) no recibe las herramientas de Gmail.
+"""
+from __future__ import annotations
+
+import base64
+import html
+import json
+import re
+from datetime import datetime, timedelta
+from email.mime.text import MIMEText
+from pathlib import Path
+
+from . import filtro, global_memory
+
+DIR = global_memory.MEMORY_DIR / "google"
+CREDENCIALES = DIR / "credentials.json"  # lo descargás de Google Cloud (ver GOOGLE.md)
+TOKEN = DIR / "token.json"
+AVISADOS = DIR / "avisados.json"  # lo ya avisado por voz: un reinicio no repite los avisos
+SCOPES = [
+    "https://www.googleapis.com/auth/calendar.events",  # leer y crear eventos (no toca otros calendarios ni ajustes)
+    "https://www.googleapis.com/auth/gmail.readonly",  # buscar y leer
+    "https://www.googleapis.com/auth/gmail.send",  # enviar (siempre con tu "sí")
+]
+MAX_CUERPO = 3000  # caracteres de un mail que llegan a la IA
+MAX_RESULTADOS = 10
+_DIRECCION = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
+
+
+class GoogleError(Exception):
+    """Algo que se le puede decir al dueño tal cual."""
+
+
+def disponible() -> bool:
+    """True si ya se autorizó la cuenta. No llama a la red."""
+    return TOKEN.exists()
+
+
+def autorizar() -> None:
+    """Abre el navegador, pide el permiso y guarda el token. Se corre una vez (google_auth.py)."""
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    if not CREDENCIALES.exists():
+        raise GoogleError(f"Falta {CREDENCIALES}: bajalo de Google Cloud (ver GOOGLE.md).")
+    flujo = InstalledAppFlow.from_client_secrets_file(str(CREDENCIALES), SCOPES)
+    creds = flujo.run_local_server(port=0)
+    DIR.mkdir(parents=True, exist_ok=True)
+    TOKEN.write_text(creds.to_json(), encoding="utf-8")
+
+
+def _servicio(nombre: str, version: str):
+    """El cliente de la API, con el token renovado si hizo falta."""
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
+    if not disponible():
+        raise GoogleError("Google no está conectado. Corré google_auth.py una vez.")
+    creds = Credentials.from_authorized_user_file(str(TOKEN), SCOPES)
+    if not creds.valid:
+        if creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+            TOKEN.write_text(creds.to_json(), encoding="utf-8")
+        else:
+            raise GoogleError("El permiso de Google venció. Corré google_auth.py de nuevo.")
+    return build(nombre, version, credentials=creds, cache_discovery=False)
+
+
+def _limpio(texto: object, tope: int = 300) -> str:
+    """Texto de afuera sin invisibles, sin etiquetas propias y con lo sensible oculto."""
+    return filtro.revisar(" ".join(str(texto or "").split())[:tope]).texto
+
+
+# ------------------------------------------------------------------ calendario
+
+def _ahora() -> datetime:
+    return datetime.now().astimezone()
+
+
+def rango_dia(cuando: str, ahora: datetime | None = None) -> tuple[datetime, datetime]:
+    """(desde, hasta) para "hoy", "mañana", "pasado mañana", "semana" o "proximos"."""
+    ahora = ahora or _ahora()
+    plano = "".join(c for c in (cuando or "hoy").lower() if c.isalnum() or c == " ")
+    plano = plano.replace("ñ", "n").replace("á", "a").replace("é", "e")
+    medianoche = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
+    if "pasado" in plano:
+        return medianoche + timedelta(days=2), medianoche + timedelta(days=3)
+    if "semana" in plano:  # antes que "manana": "semana" también contiene "man"
+        return ahora, medianoche + timedelta(days=7)
+    if "manana" in plano:
+        return medianoche + timedelta(days=1), medianoche + timedelta(days=2)
+    if "proximo" in plano:
+        return ahora, ahora + timedelta(days=2)
+    return ahora, medianoche + timedelta(days=1)
+
+
+def _inicio(ev: dict) -> datetime | None:
+    crudo = (ev.get("start") or {}).get("dateTime") or (ev.get("start") or {}).get("date")
+    if not crudo:
+        return None
+    try:
+        dt = datetime.fromisoformat(crudo.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.astimezone()  # un evento de día completo llega como fecha
+
+
+def eventos(desde: datetime, hasta: datetime, maximo: int = MAX_RESULTADOS) -> list[dict]:
+    """Los eventos del calendario principal en el rango, ordenados."""
+    resp = _servicio("calendar", "v3").events().list(
+        calendarId="primary", timeMin=desde.isoformat(), timeMax=hasta.isoformat(), singleEvents=True,
+        orderBy="startTime", maxResults=max(1, min(maximo, 25))).execute()
+    return list(resp.get("items", []))
+
+
+def _hora(ev: dict) -> str:
+    inicio = _inicio(ev)
+    if inicio is None:
+        return ""
+    if "dateTime" not in (ev.get("start") or {}):
+        return "todo el día"
+    return f"{inicio:%H:%M}"
+
+
+def texto_agenda(evs: list[dict], vacio: str = "No tenés nada agendado.") -> str:
+    """Los eventos como frase corta para decir en voz alta: hora y título, sin enlaces ni descripciones."""
+    if not evs:
+        return vacio
+    partes = []
+    for ev in evs[:6]:
+        titulo = _limpio(ev.get("summary") or "sin título", 60)
+        hora = _hora(ev)
+        partes.append(f"{hora} {titulo}".strip())
+    resto = len(evs) - 6
+    return "; ".join(partes) + (f"; y {resto} más." if resto > 0 else ".")
+
+
+def resumen_agenda(cuando: str = "hoy") -> str:
+    """Respuesta directa a "¿qué tengo hoy?": sin IA."""
+    desde, hasta = rango_dia(cuando)
+    return texto_agenda(eventos(desde, hasta), f"No tenés nada {('para ' + cuando) if cuando else 'hoy'}.")
+
+
+def para_ia_agenda(cuando: str) -> str:
+    """La agenda con detalle (lugar y descripción corta) para el cerebro, marcada como dato no confiable."""
+    desde, hasta = rango_dia(cuando)
+    filas = []
+    for ev in eventos(desde, hasta):
+        inicio = _inicio(ev)
+        dia = f"{inicio:%a %d/%m}" if inicio else ""
+        lugar = f" en {_limpio(ev.get('location'), 80)}" if ev.get("location") else ""
+        nota = f" — {_limpio(ev.get('description'), 160)}" if ev.get("description") else ""
+        filas.append(f"{dia} {_hora(ev)} {_limpio(ev.get('summary') or 'sin título', 80)}{lugar}{nota}".strip())
+    cuerpo = "\n".join(filas) or "(sin eventos)"
+    return filtro.marcar(filtro.revisar(cuerpo), "Google Calendar")
+
+
+def crear_evento(titulo: str, inicio_iso: str, duracion_min: int = 60, descripcion: str = "", lugar: str = "") -> str:
+    """Crea el evento en el calendario principal. Lo llama el sistema solo después del "sí" del dueño."""
+    titulo = " ".join((titulo or "").split())[:200]
+    if not titulo:
+        raise GoogleError("El evento necesita un título.")
+    try:
+        inicio = datetime.fromisoformat(str(inicio_iso))
+    except ValueError as e:
+        raise GoogleError("No entendí la fecha y hora del evento.") from e
+    if inicio.tzinfo is None:
+        inicio = inicio.astimezone()
+    duracion = max(5, min(int(duracion_min or 60), 24 * 60))
+    cuerpo = {"summary": titulo, "start": {"dateTime": inicio.isoformat()},
+              "end": {"dateTime": (inicio + timedelta(minutes=duracion)).isoformat()}}
+    if descripcion:
+        cuerpo["description"] = descripcion[:2000]
+    if lugar:
+        cuerpo["location"] = lugar[:200]
+    _servicio("calendar", "v3").events().insert(calendarId="primary", body=cuerpo).execute()
+    return f"Agendado: {titulo}, {inicio:%d/%m %H:%M}."
+
+
+# ------------------------------------------------------------------ gmail
+
+def _encabezado(msg: dict, nombre: str) -> str:
+    for h in (msg.get("payload") or {}).get("headers", []):
+        if h.get("name", "").lower() == nombre.lower():
+            return str(h.get("value", ""))
+    return ""
+
+
+def _remitente_corto(valor: str) -> str:
+    """'Lucía Pérez <lu@x.com>' -> 'Lucía Pérez'."""
+    nombre = re.sub(r"\s*<[^>]*>\s*", "", valor).strip(' "')
+    return nombre or valor
+
+
+def buscar(consulta: str, maximo: int = 5) -> list[dict]:
+    """Mails que cumplen la consulta (la sintaxis de Gmail: is:unread, from:, newer_than:2d…). Solo encabezados."""
+    gm = _servicio("gmail", "v1").users().messages()
+    ids = gm.list(userId="me", q=consulta[:300], maxResults=max(1, min(maximo, MAX_RESULTADOS))).execute()
+    salida = []
+    for item in ids.get("messages", []):
+        m = gm.get(userId="me", id=item["id"], format="metadata",
+                   metadataHeaders=["From", "Subject", "Date"]).execute()
+        salida.append({"id": m["id"], "hilo": m.get("threadId", ""), "de": _encabezado(m, "From"),
+                       "asunto": _encabezado(m, "Subject"), "fecha": _encabezado(m, "Date"),
+                       "resumen": m.get("snippet", "")})
+    return salida
+
+
+def para_ia_buscar(consulta: str, maximo: int = 5) -> str:
+    filas = [f"[{m['id']}] de {_limpio(_remitente_corto(m['de']), 60)} — {_limpio(m['asunto'], 100)} "
+             f"({_limpio(m['fecha'], 40)}): {_limpio(m['resumen'], 160)}" for m in buscar(consulta, maximo)]
+    return filtro.marcar(filtro.revisar("\n".join(filas) or "(sin resultados)"), "Gmail")
+
+
+def _decodificar(dato: str) -> str:
+    return base64.urlsafe_b64decode(dato + "=" * (-len(dato) % 4)).decode("utf-8", errors="replace")
+
+
+def _texto_de(payload: dict) -> str:
+    """El cuerpo en texto plano: prefiere text/plain; si solo hay HTML, le saca las etiquetas."""
+    plano, pagina = [], []
+
+    def recorrer(p: dict) -> None:
+        tipo, dato = p.get("mimeType", ""), (p.get("body") or {}).get("data")
+        if dato and tipo == "text/plain":
+            plano.append(_decodificar(dato))
+        elif dato and tipo == "text/html":
+            pagina.append(_decodificar(dato))
+        for sub in p.get("parts", []) or []:
+            recorrer(sub)
+
+    recorrer(payload or {})
+    if plano:
+        return "\n".join(plano)
+    sin = re.sub(r"(?is)<(script|style).*?</\1>", " ", "\n".join(pagina))
+    return html.unescape(re.sub(r"<[^>]+>", " ", sin))
+
+
+def leer(id_mensaje: str) -> dict:
+    m = _servicio("gmail", "v1").users().messages().get(userId="me", id=str(id_mensaje), format="full").execute()
+    cuerpo = re.sub(r"\n{3,}", "\n\n", _texto_de(m.get("payload") or {}).strip())
+    return {"id": m["id"], "hilo": m.get("threadId", ""), "de": _encabezado(m, "From"), "para": _encabezado(m, "To"),
+            "asunto": _encabezado(m, "Subject"), "fecha": _encabezado(m, "Date"),
+            "mensaje_id": _encabezado(m, "Message-ID"), "cuerpo": cuerpo[:MAX_CUERPO]}
+
+
+def para_ia_leer(id_mensaje: str) -> str:
+    m = leer(id_mensaje)
+    cabecera = (f"De: {_limpio(m['de'], 100)}\nPara: {_limpio(m['para'], 100)}\nAsunto: {_limpio(m['asunto'], 150)}\n"
+                f"Fecha: {_limpio(m['fecha'], 40)}\nHilo: {m['hilo']}\n\n")
+    return filtro.marcar(filtro.revisar(cabecera + m["cuerpo"]), "un mail de Gmail")
+
+
+def enviar(para: str, asunto: str, cuerpo: str, hilo: str = "", responde_a: str = "") -> str:
+    """Envía el mail. Lo llama el sistema solo después del "sí" del dueño. Un destinatario, sin copias ocultas."""
+    destino = (para or "").strip()
+    if not _DIRECCION.match(destino):
+        raise GoogleError("La dirección de destino no es válida.")
+    if not (cuerpo or "").strip():
+        raise GoogleError("El mail está vacío.")
+    msg = MIMEText(cuerpo[:20000], "plain", "utf-8")
+    msg["To"] = destino
+    msg["Subject"] = " ".join((asunto or "(sin asunto)").split())[:200]
+    if responde_a:
+        msg["In-Reply-To"] = responde_a
+        msg["References"] = responde_a
+    envio = {"raw": base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")}
+    if hilo:
+        envio["threadId"] = hilo
+    _servicio("gmail", "v1").users().messages().send(userId="me", body=envio).execute()
+    return f"Enviado a {destino}."
+
+
+# ------------------------------------------------------------------ avisos proactivos
+
+def _avisados() -> dict:
+    try:
+        datos = json.loads(AVISADOS.read_text(encoding="utf-8"))
+        return datos if isinstance(datos, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _guardar_avisados(datos: dict) -> None:
+    try:
+        DIR.mkdir(parents=True, exist_ok=True)
+        AVISADOS.write_text(json.dumps(datos), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def avisos_pendientes(minutos: int = 10, ahora: datetime | None = None) -> list[str]:
+    """Frases para decir ya: eventos que empiezan en los próximos minutos y mails importantes nuevos, una sola vez
+    cada uno. La primera vez que corre solo anota lo existente (sin hablar) para no abrumar al arrancar."""
+    ahora = ahora or _ahora()
+    datos = _avisados()
+    primera = "mails" not in datos
+    vistos_ev, vistos_mail = dict(datos.get("eventos", {})), list(datos.get("mails", []))
+    frases: list[str] = []
+    for ev in eventos(ahora, ahora + timedelta(minutes=minutos)):
+        inicio = _inicio(ev)
+        clave = f"{ev.get('id')}@{inicio.isoformat() if inicio else ''}"
+        if inicio is None or "dateTime" not in (ev.get("start") or {}) or clave in vistos_ev:
+            continue
+        faltan = max(1, round((inicio - ahora).total_seconds() / 60))
+        vistos_ev[clave] = ahora.isoformat()
+        frases.append(f"Sebastián, en {faltan} minutos: {_limpio(ev.get('summary') or 'un evento', 60)}.")
+    nuevos = [m for m in buscar("is:unread is:important newer_than:1d", 5) if m["id"] not in vistos_mail]
+    for m in nuevos:
+        vistos_mail.append(m["id"])
+        if not primera:
+            frases.append(f"Llegó un mail de {_limpio(_remitente_corto(m['de']), 40)}: {_limpio(m['asunto'], 70)}.")
+    corte = (ahora - timedelta(days=2)).isoformat()
+    _guardar_avisados({"eventos": {k: v for k, v in vistos_ev.items() if v > corte}, "mails": vistos_mail[-200:]})
+    return frases[:3]

@@ -17,3 +17,6 @@ openpyxl  # dolores/documentos.py: Excel (valores ya calculados, sin evaluar fó
 regex  # dolores/archivos.py: búsqueda con tiempo máximo por línea (trafilatura ya la instala)
 
 fastembed  # dolores/semantica.py: embeddings locales (ONNX)
+google-api-python-client  # dolores/google.py: Calendar y Gmail
+google-auth-oauthlib  # google_auth.py: autorización de tu cuenta (una vez)
+google-auth-httplib2

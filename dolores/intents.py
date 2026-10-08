@@ -74,6 +74,11 @@ _SWITCH_EXPLICIT = re.compile(rf"^(?:/project\s+(?P<a>.+)|{_REQUEST}{_GO}\b.*?\b
 _SWITCH_PATH = re.compile(rf"^{_REQUEST}{_GO}\s+(?:a|al|en|el)?\s*(?P<c>[A-Za-z]:[\\/].+|/.+)$", re.I)
 _SWITCH_MAYBE = re.compile(rf"^{_REQUEST}{_GO}\s+(?:a\s+la|a|al|en|el|la)\s+(?P<d>.+)$", re.I)
 
+# "¿Qué tengo hoy?" / "mi agenda de mañana": la agenda de Google Calendar, sin IA (dolores/google.py).
+_AGENDA = re.compile(
+    r"^(?:que\s+(?:reuniones\s+|eventos\s+|citas\s+|compromisos\s+|cosas\s+)?(?:tengo|hay)(?:\s+en\s+(?:la\s+)?agenda)?"
+    r"|(?:cual\s+es\s+)?mi\s+agenda|agenda)\s+(?:para\s+|de\s+|en\s+)?"
+    r"(?P<c>hoy|ma[nñ]ana|pasado\s+ma[nñ]ana|(?:esta|la)\s+semana)\s*$", re.I)
 _WHERE = re.compile(r"^(?:/where|.*\b(?:en\s+qu[eé]\s+proyecto|d[oó]nde)\s+(?:estoy|estamos)\b.*)$", re.I)
 _LIST = re.compile(
     r"^(?:/projects|.*\blist[aá](?:me)?\s+(?:los\s+)?proyectos\b.*"
@@ -154,7 +159,7 @@ ENROLL_MAX_ANTES = 3
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | new_project | delete_project | reminder | reminders_list | reminders_clear | restart | undo | open_app | system | lowpower_on | lowpower_off | debug_on | debug_off | usage | web_search | live
+    # | new_project | delete_project | reminder | reminders_list | reminders_clear | restart | undo | open_app | system | lowpower_on | lowpower_off | debug_on | debug_off | agenda | usage | web_search | live
     # | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
@@ -334,6 +339,8 @@ def parse(text: str, pending_approval: bool) -> Intent:
             return Intent("approve")
         if _NO.match(t):
             return Intent("reject")
+    if m := _AGENDA.match(t):
+        return Intent("agenda", re.sub(r"\s+", " ", m.group("c").lower()).replace("ñ", "n"))
     if len(t.split()) <= 7 and _FUNC_MOTORAS.search(t):
         return Intent("debug_off" if _DEBUG_VUELTA.search(t) else "debug_on")
     if _DEBUG_OFF.match(t):
