@@ -84,7 +84,7 @@ def _modo_nombre() -> str:
     st = _state() or {}
     if "debug_de" in st:
         return "debug"
-    return "asistente" if st.get("modo_charla") else "desarrollador"
+    return ""  # asistente y desarrollador no llevan etiqueta: el proyecto ya dice dónde está
 
 
 def _state() -> dict:
@@ -154,7 +154,8 @@ async def ui_state(state: str, caption: str | None = None, who: str = "dolores",
         st["agente"] = agent
     quien = st.get("agente", "") if state in ("thinking", "searching", "executing", "speaking") else ""
     await cl.send_window_message({"dolores": state, "caption": caption, "who": who, "ms": ms, "agent": quien,
-                                  "project": project.project_id if project else "sin proyecto",
+                                  "project": "" if (st.get("modo_charla") and "debug_de" not in st) else (
+                                      project.project_id if project else "sin proyecto"),
                                   "usage": usage.snapshot(), "lowpower": lowpower.is_on(), "modo": _modo_nombre()})
 
 
@@ -848,11 +849,12 @@ async def start() -> None:
     if _PROCESO["asistente"] and project and project.project_id != "dolores":
         _state()["previo_asist"] = project.project_id  # al pasar a desarrollador vuelve a este proyecto
         _activate(registry.resolve("dolores"), recordar=False)
+    modo_dicho = "asistente" if _state().get("modo_charla") else "desarrollador"
     if _leer_reinicio():  # volvió de un reinicio pedido: avisar y preguntar cómo seguir
-        aviso = (f"Ya me reinicié. Modo {_modo_nombre()}. ¿Por dónde continuamos?" if project
+        aviso = (f"Ya me reinicié. ¿Por dónde continuamos?" if project
                  else "Ya me reinicié. ¿Qué proyecto abrimos?")
     else:
-        aviso = (f"Hola, Sebastián. Estoy lista en modo {_modo_nombre()}." if project
+        aviso = (f"Hola, Sebastián. Estoy lista en modo {modo_dicho}." if project
                  else "Hola, Sebastián. ¿Qué proyecto abrimos?")
     # El saludo sale apenas arranca la sesión, sin esperar a que el usuario abra el micrófono:
     # _preparar_y_saludar() espera la precarga del modelo de voz y habla. Ver esa función.
