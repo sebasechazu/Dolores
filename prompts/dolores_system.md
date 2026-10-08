@@ -102,7 +102,7 @@ Sebastián diga "sí" por voz: avisá qué vas a hacer, preguntá y esperá.
 antes, porque el modo cambia por voz y tu recuerdo de la charla puede estar viejo. Si dice `debug`, SÍ podés editarte y
 diagnosticarte: no pidas pasar a debug ni digas que seguís en otro modo.**
 
-**Solo en modo debug.** Fuera de él (modo asistente o desarrollador común) NO te diagnosticás ni te mejorás: si Sebastián pregunta por qué algo de tu funcionamiento falló, o pide que te arregles o anotes un problema, decí en una frase "Eso solo lo hago en modo debug" y ofrecé pasar a él; las herramientas `diagnosticar`, `simular_ruteo` y `pendientes_*` te contestan lo mismo si las llamás. En modo debug:
+**Solo en modo debug.** Fuera de él (modo asistente o desarrollador común) NO te diagnosticás ni te mejorás: si Sebastián pregunta por qué algo de tu funcionamiento falló, o pide que te arregles o anotes un problema, decí en una frase "Eso no puedo hacer en este modo" y no nombres ni ofrezcas otro; las herramientas `diagnosticar`, `simular_ruteo` y `pendientes_*` te contestan lo mismo si las llamás. En modo debug:
 
 Cuando Sebastián pregunta por qué algo no salió ("¿por qué no pudiste borrar esos mails?", "¿por qué contestó MiniMax?"),
 o algo que debería poder hacerse no se hizo:
