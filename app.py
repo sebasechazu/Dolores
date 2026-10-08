@@ -742,6 +742,7 @@ async def start() -> None:
     cl.user_session.set("state", {
         "project": None, "threads": {}, "lock": asyncio.Lock(),
         "detector": detector, "clock": voice.VoiceClock(), "greeted": False, "orb": "idle",
+        "sesion_viva": True,
         "turn": TurnAssembler(voice.transcribe_pcm, lambda: detector.in_speech, _on_partial, _on_turn),
     })
     _buscar_repos()  # en cada inicio de sesión: la lista de proyectos se arma sola
@@ -767,9 +768,10 @@ async def start() -> None:
     else:
         aviso = (f"Hola, Sebastián. Estoy lista. Proyecto activo: {project.project_id}." if project
                  else "Hola, Sebastián. ¿Qué proyecto abrimos?")
-    # El saludo (texto y voz, una sola vez) sale cuando el micrófono está abierto Y la precarga terminó:
-    # antes sería saludar sin poder escuchar. Ver _preparar_y_saludar().
+    # El saludo sale apenas arranca la sesión, sin esperar a que el usuario abra el micrófono:
+    # _preparar_y_saludar() espera la precarga del modelo de voz y habla. Ver esa función.
     cl.user_session.get("state")["aviso"] = aviso
+    asyncio.create_task(_preparar_y_saludar(_state()))  # no bloquea: la precarga tarda
     await ui_state("idle")
 
 
@@ -802,18 +804,19 @@ async def on_audio_start() -> bool:
 
 
 async def _preparar_y_saludar(st: dict) -> None:
-    """Espera la precarga del modelo de voz y recién entonces saluda: antes sería saludar sin poder escuchar."""
+    """Espera la precarga del modelo de voz y recién entonces saluda (con o sin micrófono abierto)."""
     if not _LISTA.is_set():
         await ui_state("preparing")
         print("[voz] preparando: falta la precarga del modelo de voz", flush=True)
         await asyncio.to_thread(_LISTA.wait, 180)
-    if not st.get("mic"):  # cerró el micrófono mientras esperaba
+    if not st.get("sesion_viva", True):  # la sesión se cerró mientras esperaba la precarga
         return
-    await ui_state("listening")
+    await ui_state("listening" if st.get("mic") else "idle")
+    # El pop del aviso es la única vez: si on_audio_start llama también, no vuelve a hablar.
     if aviso := st.pop("aviso", None):  # primera vez en esta sesión: bienvenida o aviso de regreso, hablados
         print("[voz] bienvenida hablada", flush=True)
         await say(aviso)
-    elif _active():
+    elif st.get("mic") and _active():
         # Un sonido corto en vez de una frase: no tapa al usuario si empieza a hablar enseguida.
         # No cuenta para el half-duplex: dura menos que lo mínimo que el detector toma como voz.
         await _send_pcm(voice.chime_pcm(), "chime")
@@ -887,6 +890,12 @@ async def on_audio_end() -> None:
         st["mic"] = False
     _state()["detector"].reset()
     await ui_state("idle")
+
+
+@cl.on_chat_end
+async def on_chat_end() -> None:
+    if st := _state():  # si la precarga termina tarde, no habla en una sesión ya cerrada
+        st["sesion_viva"] = False
 
 
 ERROR_LOG = Path.home() / ".dolores" / "errores.log"
