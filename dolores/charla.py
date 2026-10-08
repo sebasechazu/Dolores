@@ -341,3 +341,11 @@ AVISO_MODO_ASISTENTE = (
     "(pc_info, leer, buscar) no necesitan confirmación. Nunca afirmes que algo se hizo hasta ver el resultado "
     "en un backend_event.</modo_asistente>"
 )
+
+
+_PIDE_CLAUDE = re.compile(r"\b(?:con|usa|usar|usando)\s+(?:claude|cloud|clod)\b|\bpensalo\s+bien\b|\ba\s+fondo\b")
+
+
+def pide_claude(texto: str) -> bool:
+    """True si el dueño pide que lo piense Claude ("con Claude", "pensalo bien"): el modo asistente usa MiniMax por defecto."""
+    return bool(_PIDE_CLAUDE.search(_normalizar(texto or "")))

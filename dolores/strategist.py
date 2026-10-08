@@ -188,6 +188,8 @@ class ProjectThread:
     pending_accion: dict | None = None  # modo asistente: acción de la PC esperando el "sí" del dueño (nombre, args, ejecutar)
     modo_asistente: bool = False  # lo fija app.py en cada turno: en este modo nada se hace sin confirmar por voz
     brain: "Brain | None" = None
+    brain_asist: "Brain | None" = None  # modo asistente: el mismo trabajo, pensado con MiniMax (Claude solo si se lo pide)
+    notas: list = field(default_factory=list)  # lo que pasó sin pasar por el modelo: entra al próximo turno
     switch_request: Project | None = None  # lo ejecuta la app al terminar el turno
     restart_request: bool = False  # ídem: la app reinicia cuando Dolores termina de hablar
 
@@ -196,11 +198,51 @@ def _result(text: str, error: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "is_error": error}
 
 
+def _corto(texto: object, palabras: int = 12) -> str:
+    partes = str(texto or "").split()
+    return " ".join(partes[:palabras]) + ("…" if len(partes) > palabras else "")
+
+
+def pregunta_de(nombre: str, args: dict) -> str:
+    """La pregunta de confirmación por voz de una acción pendiente: fija, sin gastar un turno del modelo."""
+    a = args or {}
+    if nombre == "pc_ejecutar":
+        return f"¿Ejecuto este comando: {_corto(a.get('comando'))}?"
+    if nombre == "pc_abrir":
+        return f"¿Abro {_corto(a.get('destino'), 6)}?"
+    if nombre == "pc_accion":
+        return f"¿Hago la acción {_corto(a.get('accion'), 4)}?"
+    if nombre == "pc_cerrar_app":
+        return f"¿Cierro {_corto(a.get('nombre'), 4)}?"
+    if nombre == "pc_volumen":
+        return f"¿Pongo el volumen en {a.get('nivel', '?')}?"
+    if nombre == "crear_proyecto":
+        return f"¿Creo el proyecto {_corto(a.get('nombre'), 6)}?"
+    if nombre == "borrar_proyecto":
+        return f"¿Borro el proyecto {_corto(a.get('nombre'), 6)}{' y su carpeta' if a.get('carpeta') else ''}?"
+    if nombre == "git_commit":
+        return f"¿Hago commit: {_corto(a.get('message'))}?"
+    if nombre == "restart_self":
+        return "¿Me reinicio?"
+    return f"¿Hago {nombre}?"
+
+
+def resultado_de(nombre: str, error: bool, salida: str) -> str:
+    """Lo que se dice después de ejecutar una acción confirmada: la primera línea de la salida, corta."""
+    linea = next((l.strip() for l in (salida or "").splitlines() if l.strip()), "")
+    if error:
+        return f"No salió: {_corto(linea, 20)}" if linea else "No salió."
+    if nombre == "pc_ejecutar":
+        return "Listo." if not linea or len(linea.split()) > 12 else f"Listo. {linea}"
+    return _corto(linea, 20) or "Listo."
+
+
 class Brain:
     """Sesión persistente de Claude Code para un proyecto."""
 
-    def __init__(self, project: Project, thread: ProjectThread):
+    def __init__(self, project: Project, thread: ProjectThread, asistente: bool = False):
         self.project, self.thread = project, thread
+        self.asistente = asistente  # modo asistente barato: piensa MiniMax, no la suscripción
         self.ui: UIHooks | None = None
         self.agents_digest: str | None = None
         self.memory_digest: str | None = None
@@ -220,21 +262,27 @@ class Brain:
         if not contract and not accion:
             return ""
         self.ui = ui
-        notas = []
-        if contract:
+        notas, frase = [], ""
+        if accion:  # una acción de la PC se ejecuta y se cuenta con una frase fija: sin gastar un turno del modelo
+            if approved:
+                r = await accion["ejecutar"](accion["args"])
+                salida = "".join(b.get("text", "") for b in r.get("content", []))
+                error = bool(r.get("is_error"))
+                frase = resultado_de(accion["nombre"], error, salida)
+                notas.append(f"El humano APROBÓ {accion['nombre']}. Resultado{' (ERROR)' if error else ''}: {salida[:1500]}")
+            else:
+                frase = "Cancelado."
+                notas.append(f"El humano RECHAZÓ {accion['nombre']}. No lo hagas.")
+        if contract:  # un contrato de código sí lo cuenta el modelo, con el reporte del ejecutor
             if approved:
                 report = await self._dispatch(contract)
                 notas.append(f"El humano APROBÓ {contract['contract_id']}. Reporte: {report.for_strategist()}")
             else:
                 notas.append(f"El humano RECHAZÓ {contract['contract_id']}. No lo ejecutes.")
-        if accion:
-            if approved:
-                r = await accion["ejecutar"](accion["args"])
-                salida = "".join(b.get("text", "") for b in r.get("content", []))
-                notas.append(f"El humano APROBÓ {accion['nombre']}. Resultado{' (ERROR)' if r.get('is_error') else ''}: {salida}")
-            else:
-                notas.append(f"El humano RECHAZÓ {accion['nombre']}. No lo hagas.")
-        return await self._submit("".join(f"<backend_event>{n}</backend_event>" for n in notas), ui)
+            return await self._submit("".join(f"<backend_event>{n}</backend_event>" for n in notas), ui)
+        await ui.on_text(frase)
+        self.thread.notas.extend(notas)  # el modelo se entera en su próximo turno
+        return frase
 
     def _gate(self, nombre: str):
         """Modo asistente: la herramienta no actúa, queda pendiente hasta que el dueño diga "sí" por voz."""
@@ -304,7 +352,7 @@ class Brain:
                                           *self._recordatorio_tools()])
         # Modo bajo consumo: el mismo Claude Code, pero apuntando a la API de MiniMax con el entorno
         # aislado del ejecutor (nunca las credenciales de la suscripción Pro).
-        low = lowpower.is_on()
+        low = lowpower.is_on() or self.asistente  # asistente barato: mismo Claude Code apuntando a MiniMax
         cli = find_claude_exe()
         print(f"[cerebro] claude.exe: {cli or 'no encontrado (el SDK busca solo)'} | bajo consumo: {low}", flush=True)
         return ClaudeAgentOptions(
@@ -335,7 +383,10 @@ class Brain:
 
     async def _turn(self, client: ClaudeSDKClient, text: str, ui: UIHooks) -> str:
         self.ui = ui
-        await client.query(f"{self._project_context()}{text}\n\n{VOICE_REMINDER}")
+        notas, self.thread.notas = "".join(f"<backend_event>{n}</backend_event>" for n in self.thread.notas), []
+        previa = self.thread.pending_accion
+        interrumpido = False  # una acción quedó pendiente: la pregunta la dice el código y el modelo no sigue
+        await client.query(f"{notas}{self._project_context()}{text}\n\n{VOICE_REMINDER}")
         spoken: list[str] = []
         pending = ""  # texto aún no hablado del mensaje en curso
 
@@ -345,6 +396,14 @@ class Brain:
                 await ui.on_text(text)
 
         async for msg in client.receive_response():
+            if not interrumpido and self.thread.pending_accion is not None and self.thread.pending_accion is not previa:
+                interrumpido = True
+                try:
+                    await client.interrupt()
+                except Exception as e:  # si no corta, el modelo termina solo y se ignora lo que diga
+                    print(f"[asistente] no pude interrumpir: {e}", flush=True)
+            if interrumpido:
+                continue  # se vacía el flujo sin hablar ni contar errores del corte
             if isinstance(msg, StreamEvent):
                 if msg.parent_tool_use_id is not None:
                     continue
@@ -371,10 +430,12 @@ class Brain:
             elif isinstance(msg, ResultMessage) and not msg.is_error:
                 u = getattr(msg, "usage", None)  # tokens de esta respuesta: alimenta el medidor del orbe
                 if u is not None:  # en bajo consumo el cerebro es MiniMax: el medidor no miente
-                    source = "minimax" if lowpower.is_on() else "claude"
+                    source = "minimax" if (lowpower.is_on() or self.asistente) else "claude"
                     usage.add(source, usage.tokens_de(u))
             elif isinstance(msg, ResultMessage) and msg.is_error:
                 raise _classify(RuntimeError(msg.result or ", ".join(map(str, msg.errors or [])) or msg.subtype))
+        if interrumpido and self.thread.pending_accion is not None:
+            await release(pregunta_de(self.thread.pending_accion["nombre"], self.thread.pending_accion["args"]))
         return "".join(spoken)
 
     def _project_context(self) -> str:
@@ -747,7 +808,12 @@ def _classify(e: Exception) -> BrainError:
     return BrainError("other", str(e))
 
 
-def brain_for(project: Project, thread: ProjectThread) -> Brain:
+def brain_for(project: Project, thread: ProjectThread, asistente: bool = False) -> Brain:
+    """asistente=True: el cerebro barato del modo asistente (MiniMax); False: el normal (Claude, o MiniMax en bajo consumo)."""
+    if asistente:
+        if thread.brain_asist is None:
+            thread.brain_asist = Brain(project, thread, asistente=True)
+        return thread.brain_asist
     if thread.brain is None:
         thread.brain = Brain(project, thread)
     return thread.brain
@@ -760,6 +826,7 @@ async def discard_sessions(threads: dict[str, ProjectThread]) -> None:
     mitad de conversación seguiría pensando con el anterior.
     """
     for thread in list(threads.values()):
-        brain, thread.brain = thread.brain, None
-        if brain:
-            await brain.close()
+        for brain in (thread.brain, thread.brain_asist):
+            if brain:
+                await brain.close()
+        thread.brain = thread.brain_asist = None

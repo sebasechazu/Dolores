@@ -1304,3 +1304,37 @@ def _asistente_confirma():
     assert intents.parse("sí", pending_approval=True).kind == "approve"
     assert intents.parse("no", pending_approval=True).kind == "reject"
     assert charla.escalada("ESCALAR") and "ESCALAR" in charla.ESTILO_MODO_CHARLA
+
+
+@check("modo asistente: la confirmación y el resultado no gastan un turno del modelo")
+def _asistente_sin_turnos():
+    import asyncio
+    from dolores import charla
+    from dolores.strategist import Brain, ProjectThread, pregunta_de, resultado_de
+    assert pregunta_de("pc_ejecutar", {"comando": "Get-ChildItem C:\\"}).startswith("¿Ejecuto")
+    assert pregunta_de("borrar_proyecto", {"nombre": "x", "carpeta": True}).endswith("y su carpeta?")
+    assert resultado_de("pc_ejecutar", False, "") == "Listo."
+    assert resultado_de("pc_ejecutar", True, "boom\nmás") == "No salió: boom"
+    assert not charla.pide_claude("abrí el bloc de notas") and charla.pide_claude("hacelo con Claude")
+    b = Brain.__new__(Brain)
+    b.thread, b.ui = ProjectThread(), None
+    dichos, hechos = [], []
+
+    async def on_text(t):
+        dichos.append(t)
+
+    async def ejecutar(args):
+        hechos.append(args)
+        return {"content": [{"type": "text", "text": "hecho"}], "is_error": False}
+
+    async def prohibido(*_a, **_k):
+        raise AssertionError("no debe pasar por el modelo")
+
+    b._submit = prohibido
+    ui = type("UI", (), {"on_text": staticmethod(on_text)})()
+    b.thread.pending_accion = {"nombre": "pc_abrir", "args": {"destino": "chrome"}, "ejecutar": ejecutar}
+    asyncio.run(b.approve_pending(True, ui))
+    assert hechos == [{"destino": "chrome"}] and dichos == ["hecho"] and len(b.thread.notas) == 1
+    b.thread.pending_accion = {"nombre": "pc_abrir", "args": {}, "ejecutar": ejecutar}
+    asyncio.run(b.approve_pending(False, ui))
+    assert len(hechos) == 1 and dichos[-1] == "Cancelado."

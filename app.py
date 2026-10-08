@@ -696,25 +696,41 @@ async def handle(text: str, speak: bool) -> None:
                 st["pregunta_brain"] = False
                 return
 
-        await ui_state("thinking", agent=_agente_cerebro())  # piensa el cerebro: violeta, o azul en bajo consumo
-        reply = cl.Message(content="", author=_autor(_agente_cerebro()))
+        # Modo asistente: piensa MiniMax (barato); Claude solo si lo pide ("con Claude") o si MiniMax falla.
+        barato = bool(thread.modo_asistente and not charla.pide_claude(text))
+        agente = "minimax" if (barato or lowpower.is_on()) else "claude"
+        await ui_state("thinking", agent=agente)  # piensa el cerebro: violeta, o azul con MiniMax
+        reply = cl.Message(content="", author=_autor(agente))
         speaker = _speaker() if speak else None
-        brain, ui = brain_for(project, thread), _ui(reply, speaker)
-        try:
+        brain, ui = brain_for(project, thread, asistente=barato), _ui(reply, speaker)
+        pregunta = text  # lo que dijo el dueño, sin los bloques de contexto que se le anteponen abajo
+        if intent.kind not in ("approve", "reject"):
+            if switched := _state().pop("switched_from", None):
+                text = f'<project_switched from="{switched}"/>\n{text}'
+            if thread.modo_asistente:
+                text = f"{charla.AVISO_MODO_ASISTENTE}\n{text}"
+            if bloque := charla.bloque_charla_reciente(_state().pop("para_cerebro", [])):
+                text = f"{bloque}{text}"  # el cerebro no vio lo que se habló con MiniMax: "hazlo" necesita su "eso"
+            if doc := _contexto_documentos(pregunta, MAX_CONTEXTO_DOC_CEREBRO):
+                # Solo los fragmentos que responden, ya revisados: Claude no recibe el documento entero
+                text = f"<documento_cargado>\n{doc}\n</documento_cargado>\n{text}"
+
+        async def pedir(b) -> str:
             if intent.kind in ("approve", "reject"):
-                await brain.approve_pending(intent.kind == "approve", ui)
-            else:
-                pregunta = text  # lo que dijo el dueño, sin los bloques de contexto que se le anteponen abajo
-                if switched := _state().pop("switched_from", None):
-                    text = f'<project_switched from="{switched}"/>\n{text}'
-                if thread.modo_asistente:
-                    text = f"{charla.AVISO_MODO_ASISTENTE}\n{text}"
-                if bloque := charla.bloque_charla_reciente(_state().pop("para_cerebro", [])):
-                    text = f"{bloque}{text}"  # el cerebro no vio lo que se habló con MiniMax: "hazlo" necesita su "eso"
-                if doc := _contexto_documentos(pregunta, MAX_CONTEXTO_DOC_CEREBRO):
-                    # Solo los fragmentos que responden, ya revisados: Claude no recibe el documento entero
-                    text = f"<documento_cargado>\n{doc}\n</documento_cargado>\n{text}"
-                dicho = await brain.handle_user(text, ui)
+                await b.approve_pending(intent.kind == "approve", ui)
+                return ""
+            return await b.handle_user(text, ui)
+
+        try:
+            try:
+                dicho = await pedir(brain)
+            except Exception as e0:  # MiniMax cayó (red, límite): lo hace Claude en vez de dejarlo mudo
+                if not barato:
+                    raise
+                print(f"[asistente] MiniMax falló ({type(e0).__name__}: {e0}); sigue Claude", flush=True)
+                await ui_state("thinking", agent="claude")
+                dicho = await pedir(brain_for(project, thread, asistente=False))
+            if intent.kind not in ("approve", "reject"):
                 st = _state()
                 st["pregunta_brain"] = dicho.rstrip().endswith("?")  # su pregunta se contesta con el cerebro
                 if dicho.strip():  # MiniMax ve el hilo reciente si la charla sigue después
@@ -940,6 +956,8 @@ async def on_chat_end() -> None:
     if vigia := state.get("vigia"):
         vigia.cancel()
     for thread in state.get("threads", {}).values():
+        if thread.brain_asist:
+            await thread.brain_asist.close()
         if thread.brain:
             try:
                 await thread.brain.resumir()  # el historial se escribe antes de perder la sesión
