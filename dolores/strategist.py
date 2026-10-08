@@ -203,11 +203,29 @@ def _corto(texto: object, palabras: int = 12) -> str:
     return " ".join(partes[:palabras]) + ("…" if len(partes) > palabras else "")
 
 
+def _AVISO_CORTADO(texto: str, limite: int) -> str:
+    """Si la pregunta recortó el texto, lo dice: lo que no se oyó podría esconder una orden."""
+    return " Está cortado: decí leelo para oírlo completo." if len(texto.split()) > limite else ""
+
+
+def detalle_de(nombre: str, args: dict, trozo: int = 30) -> list[str]:
+    """Todo lo que va a ejecutarse, en trozos cortos para decir (la voz corta a las 40 palabras)."""
+    a = args or {}
+    if nombre == "gmail_enviar":
+        texto = f"Para {a.get('para', '')}. Asunto: {a.get('asunto', '')}. Mensaje: {a.get('cuerpo', '')}"
+    elif nombre == "pc_ejecutar":
+        texto = f"Comando: {a.get('comando', '')}" + (f", en {a['carpeta']}" if a.get("carpeta") else "")
+    else:
+        texto = ". ".join(f"{k}: {v}" for k, v in a.items() if v not in ("", None, [], {}))
+    palabras = texto.split()
+    return [" ".join(palabras[i:i + trozo]) for i in range(0, len(palabras), trozo)] or ["No hay más detalle."]
+
+
 def pregunta_de(nombre: str, args: dict) -> str:
     """La pregunta de confirmación por voz de una acción pendiente: fija, sin gastar un turno del modelo."""
     a = args or {}
     if nombre == "pc_ejecutar":
-        return f"¿Ejecuto este comando: {_corto(a.get('comando'))}?"
+        return f"¿Ejecuto este comando: {_corto(a.get('comando'))}?" + _AVISO_CORTADO(str(a.get("comando", "")), 12)
     if nombre == "pc_abrir":
         return f"¿Abro {_corto(a.get('destino'), 6)}?"
     if nombre == "pc_accion":
@@ -232,7 +250,17 @@ def pregunta_de(nombre: str, args: dict) -> str:
         return f"¿Agendo {_corto(a.get('titulo'), 8)} el {_corto(str(a.get('inicio', '')).replace('T', ' a las '), 6)}?"
     if nombre == "gmail_enviar":
         return (f"¿Envío a {_corto(a.get('para'), 3)}, asunto {_corto(a.get('asunto'), 8)}: "
-                f"{_corto(a.get('cuerpo'), 22)}?")
+                f"{_corto(a.get('cuerpo'), 22)}?" + _AVISO_CORTADO(str(a.get("cuerpo", "")), 22))
+    if nombre == "gmail_marcar":
+        n = len(a.get("ids") or []) or "los"
+        cuales = f"{n} mail{'s' if n != 1 else ''}" if isinstance(n, int) else "los mails de esa búsqueda"
+        verbo = {"leido": "marco como leídos", "no_leido": "marco como no leídos", "archivar": "archivo",
+                 "papelera": "mando a la papelera"}.get(str(a.get("accion")), "modifico")
+        return f"¿{verbo.capitalize()} {cuales}?"
+    if nombre == "google_mover_evento":
+        return f"¿Cambio el evento {_corto(a.get('titulo') or a.get('id'), 6)}{(' al ' + _corto(str(a.get('inicio')).replace('T', ' a las '), 6)) if a.get('inicio') else ''}?"
+    if nombre == "google_borrar_evento":
+        return "¿Borro ese evento?"
     return f"¿Hago {nombre}?"
 
 
@@ -739,11 +767,13 @@ class Brain:
     def _google_permitidas(self) -> list[str]:
         if not google.disponible():
             return []
-        base = ["mcp__dolores__google_agenda", "mcp__dolores__google_crear_evento", "mcp__dolores__google_tareas",
+        base = ["mcp__dolores__google_agenda", "mcp__dolores__google_crear_evento", "mcp__dolores__google_mover_evento",
+                "mcp__dolores__google_borrar_evento", "mcp__dolores__google_tareas",
                 "mcp__dolores__google_tarea_agregar", "mcp__dolores__google_tarea_completar"]
         if self.asistente or lowpower.is_on():
             return base
-        return [*base, "mcp__dolores__gmail_buscar", "mcp__dolores__gmail_leer", "mcp__dolores__gmail_enviar"]
+        return [*base, "mcp__dolores__gmail_buscar", "mcp__dolores__gmail_leer", "mcp__dolores__gmail_enviar",
+                "mcp__dolores__gmail_marcar"]
 
     def _google_tools(self) -> list:
         """Google Calendar y Gmail (dolores/google.py). Lo que viene de Google es dato NO confiable (ya marcado y
@@ -805,7 +835,32 @@ class Brain:
             except Exception as e:  # noqa: BLE001
                 return falla(e)
 
-        tools = [google_agenda, google_crear_evento, google_tareas, google_tarea_agregar, google_tarea_completar]
+        @tool("google_mover_evento", (
+            "Cambia la hora, duración o título de un evento (usá el id de google_agenda). NO lo hace al instante: queda pendiente "
+            "y el sistema pregunta al dueño por voz."
+        ), {"type": "object", "properties": {"id": {"type": "string"}, "inicio": {"type": "string"},
+                                              "duracion_min": {"type": "integer"}, "titulo": {"type": "string"}},
+            "required": ["id"]})
+        @self._gate("google_mover_evento", siempre=True)
+        async def google_mover_evento(args: dict) -> dict:
+            try:
+                return _result(await asyncio.to_thread(
+                    google.mover_evento, str(args.get("id", "")), str(args.get("inicio", "")),
+                    int(args.get("duracion_min") or 0), str(args.get("titulo", ""))))
+            except Exception as e:  # noqa: BLE001
+                return falla(e)
+
+        @tool("google_borrar_evento", "Borra un evento (Calendar lo guarda 30 días). Queda pendiente hasta el sí del dueño.",
+              {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]})
+        @self._gate("google_borrar_evento", siempre=True)
+        async def google_borrar_evento(args: dict) -> dict:
+            try:
+                return _result(await asyncio.to_thread(google.borrar_evento, str(args.get("id", ""))))
+            except Exception as e:  # noqa: BLE001
+                return falla(e)
+
+        tools = [google_agenda, google_crear_evento, google_mover_evento, google_borrar_evento, google_tareas,
+                 google_tarea_agregar, google_tarea_completar]
         if self.asistente or lowpower.is_on():
             return tools  # los mails solo los ve Claude: el cerebro barato (MiniMax) no recibe estas herramientas
 
@@ -845,7 +900,22 @@ class Brain:
             except Exception as e:  # noqa: BLE001
                 return falla(e)
 
-        return [*tools, gmail_buscar, gmail_leer, gmail_enviar]
+        @tool("gmail_marcar", (
+            "Marca mails como leídos o no leídos, los archiva o los manda a la papelera (recuperable). accion: leido, no_leido, "
+            "archivar o papelera. Pasá ids (de gmail_buscar) o una consulta de Gmail; máximo 20 por orden. NO lo hace al instante: "
+            "queda pendiente y el sistema pregunta al dueño por voz."
+        ), {"type": "object", "properties": {"accion": {"type": "string", "enum": list(google.ACCIONES_CORREO)},
+                                              "ids": {"type": "array", "items": {"type": "string"}},
+                                              "consulta": {"type": "string"}}, "required": ["accion"]})
+        @self._gate("gmail_marcar", siempre=True)
+        async def gmail_marcar(args: dict) -> dict:
+            try:
+                return _result(await asyncio.to_thread(
+                    google.marcar_correos, str(args.get("accion", "")), list(args.get("ids") or []), str(args.get("consulta", ""))))
+            except Exception as e:  # noqa: BLE001
+                return falla(e)
+
+        return [*tools, gmail_buscar, gmail_leer, gmail_enviar, gmail_marcar]
 
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)

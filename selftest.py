@@ -1626,13 +1626,28 @@ def _tareas_briefing_pantalla():
                 pass
         assert len(hechos["patch"]) == 1
         # sin el permiso nuevo, avisa en vez de fallar con un error técnico
+        import json as _json
+        import tempfile as _tmp
+        from pathlib import Path as _P
         google.tiene_permiso = orig[1]
         google._tasks = orig[0]
-        try:
-            google._tasks()
-            raise AssertionError("pidió tareas sin permiso")
-        except google.GoogleError as e:
-            assert "google_auth.py" in str(e)
+        token_real = google.TOKEN
+        with _tmp.TemporaryDirectory() as d:  # un token sin el permiso de tareas, no el tuyo
+            google.TOKEN = _P(d) / "t.json"
+            google.TOKEN.write_text(_json.dumps({"scopes": ["https://www.googleapis.com/auth/calendar.events"]}), encoding="utf-8")
+            try:
+                assert not google.tiene_permiso("tasks") and not google.tiene_permiso("gmail.modify")
+                google._tasks()
+                raise AssertionError("pidió tareas sin permiso")
+            except google.GoogleError as e:
+                assert "google_auth.py" in str(e)
+            try:
+                google.marcar_correos("leido", ["x"])
+                raise AssertionError("modificó mails sin permiso")
+            except google.GoogleError as e:
+                assert "google_auth.py" in str(e)
+            finally:
+                google.TOKEN = token_real
     finally:
         google._tasks, google.tiene_permiso = orig
     # resumen del día: cada parte es opcional y una caída no lo tira
@@ -1666,6 +1681,44 @@ def _tareas_briefing_pantalla():
         assert pantalla.leer_sync().error == "No pude capturar la pantalla."
     finally:
         pantalla.capturar, vision.leer_imagen_sync = orig_cap, orig_ocr
+
+
+@check("google a pleno: acciones sobre mails/eventos siempre con el sí, y la pregunta avisa cuando recortó lo que se va a ejecutar")
+def _google_pleno():
+    import asyncio
+    from dolores import google, intents
+    from dolores.strategist import Brain, ProjectThread, detalle_de, pregunta_de
+    try:
+        google.marcar_correos("explotar", ["x"])
+        raise AssertionError("aceptó una acción inventada")
+    except google.GoogleError:
+        pass
+    assert set(google.ACCIONES_CORREO) == {"leido", "no_leido", "archivar", "papelera"}, "nada de borrar para siempre"
+    assert google.MAX_CORREOS_POR_ACCION <= 20
+    largo = " ".join(f"palabra{i}" for i in range(60))
+    p = pregunta_de("gmail_enviar", {"para": "a@b.com", "asunto": "x", "cuerpo": largo})
+    assert "leelo" in p and "palabra59" not in p
+    assert "leelo" not in pregunta_de("gmail_enviar", {"para": "a@b.com", "asunto": "x", "cuerpo": "hola"})
+    assert "leelo" in pregunta_de("pc_ejecutar", {"comando": largo})
+    trozos = detalle_de("gmail_enviar", {"para": "a@b.com", "asunto": "x", "cuerpo": largo})
+    assert all(len(t.split()) <= 30 for t in trozos) and "palabra59" in " ".join(trozos)
+    assert "palabra59" in " ".join(detalle_de("pc_ejecutar", {"comando": largo}))
+    assert pregunta_de("gmail_marcar", {"accion": "papelera", "ids": ["1", "2"]}) == "¿Mando a la papelera 2 mails?"
+    assert pregunta_de("google_borrar_evento", {"id": "e1"}) == "¿Borro ese evento?"
+    assert intents.parse("leelo", True).kind == "read_pending" and intents.parse("leelo", False).kind != "read_pending"
+    assert intents.parse("sí", True).kind == "approve"
+    b = Brain.__new__(Brain)
+    b.thread = ProjectThread()
+    hechos = []
+
+    async def hacer(args):
+        hechos.append(args)
+        return {"content": [{"type": "text", "text": "ok"}], "is_error": False}
+
+    for nombre in ("gmail_marcar", "google_mover_evento", "google_borrar_evento", "gmail_enviar"):
+        asyncio.run(b._gate(nombre, siempre=True)(hacer)({"id": "e1"}))
+        assert hechos == [] and b.thread.pending_accion["nombre"] == nombre, nombre
+        b.thread.pending_accion = None
 
 
 if __name__ == "__main__":

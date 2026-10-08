@@ -30,6 +30,9 @@ Cuando diga "Listo: Google conectado", reiniciá Dolores.
 - "¿Qué tengo hoy / mañana / esta semana?": responde directo, sin IA.
 - Resumir y buscar mails, leerlos, redactar respuestas (con Claude: el contenido de tus mails no va a MiniMax).
 - Crear eventos y enviar mails: **siempre te pregunta y espera tu "sí" por voz** antes de hacerlo.
+- Mails: marcar como leídos o no leídos, archivar y mandar a la papelera (recuperable; nunca borra para siempre; máximo 20 por orden). Eventos:
+  cambiar hora o título y borrar (Calendar los guarda 30 días). Todo con tu "sí" por voz. Pide el permiso `gmail.modify`: corré `google_auth.py` de nuevo.
+- Antes de aprobar, si la pregunta quedó cortada ("Está cortado"), decí **leelo** y Dolores lee completo lo que va a ejecutar.
 - Tareas (Google Tasks): "¿qué tengo pendiente?", "agregá leche a la lista de compras", "tachá leche de la lista de compras".
   Pide un permiso más: la primera vez corré `google_auth.py` de nuevo (y la API de Tasks tiene que estar habilitada en el proyecto).
 - Avisos: un evento que empieza en 10 minutos y los mails importantes nuevos. Se apagan con `DOLORES_GOOGLE_AVISOS=0`.

@@ -27,7 +27,7 @@ from dolores import (aprender, charla, chatlog, diario, documentos, briefing, fi
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
     Project, ProjectError, ProjectRegistry, load_last_project, repo_roots, save_last_project)
-from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, discard_sessions
+from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, detalle_de, discard_sessions
 from dolores.turns import TurnAssembler
 
 TURNO_CHAT_MAX = 24  # cuántos mensajes de charla recuerda la sesión (en memoria; al arrancar se retoma el diario del día)
@@ -667,6 +667,14 @@ async def handle(text: str, speak: bool) -> None:
                 return await say(str(e), speak)
             await say(f"Deshice: {undone[:80]}. Me reinicio para aplicarlo.", speak)
             return await _restart()  # sin pedir confirmación: solo avisa y reinicia
+
+        if intent.kind == "read_pending":  # "leelo": lo que se va a ejecutar, completo, para aprobarlo con los ojos abiertos
+            acc = thread.pending_accion if thread else None
+            if not acc:
+                return await say("No hay nada pendiente.", speak)
+            for trozo in detalle_de(acc["nombre"], acc["args"]):
+                await say(trozo, speak)
+            return await say("¿Lo hago?", speak)
 
         if intent.kind == "agenda":  # la agenda de Google Calendar, sin IA
             if not google.disponible():

@@ -145,6 +145,7 @@ _LOWPOWER_ON_ANY = re.compile(
     r"(?:(?:modo\s+)?(?:de\s+)?(?:bajo\s+consumo|consumo\s+bajo)|modo\s+(?:de\s+)?ahorro)\b", re.I)
 _NEGADO = re.compile(r"\bno\b[^.,;!?]{0,25}\b(?:sal|sac|pas|vuelv|volv|pon|activ|cambi|apag|desactiv|us)\w*", re.I)
 _YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|hazlo|ejecutalo|ejecútalo|aprobado)\b", re.I)
+_LEELO = re.compile(r"^(?:leelo|leemelo|leeme\s+(?:todo|completo|el\s+(?:mensaje|comando|texto))|decime\s+todo|repetilo(?:\s+completo)?|completo)\b", re.I)
 _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)
 # Enrolar la voz: se mira antes que todo lo demás para que no caiga en "chat".
 # Pisa el perfil guardado, así que exige "mi voz" explícito y que la orden abra la frase (a lo sumo tres
@@ -160,7 +161,7 @@ ENROLL_MAX_ANTES = 3
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
     # | new_project | delete_project | reminder | reminders_list | reminders_clear | restart | undo | open_app | system | lowpower_on | lowpower_off | debug_on | debug_off | agenda | timer | timer_cancel | pomodoro | note | notes_read | notes_search | tasks_list | task_add | task_done | briefing | pantalla | usage | web_search | live
-    # | approve | reject | enroll_voice | chat
+    # | approve | reject | read_pending | enroll_voice | chat
     kind: str
     arg: str = ""
     motor: str = ""  # solo web_search: "minimax" | "claude"
@@ -339,6 +340,8 @@ def parse(text: str, pending_approval: bool) -> Intent:
             return Intent("approve")
         if _NO.match(t):
             return Intent("reject")
+        if _LEELO.match(t):
+            return Intent("read_pending")  # oír completo lo que se va a ejecutar, antes de aprobar
     if (r := intents_utiles.reconocer(t, text)):  # temporizadores, notas, tareas, resumen del día, pantalla
         return Intent(r[0], r[1], extra=r[2])
     if m := _AGENDA.match(t):

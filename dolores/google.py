@@ -30,6 +30,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/calendar.events",  # leer y crear eventos (no toca otros calendarios ni ajustes)
     "https://www.googleapis.com/auth/gmail.readonly",  # buscar y leer
     "https://www.googleapis.com/auth/gmail.send",  # enviar (siempre con tu "sí")
+    "https://www.googleapis.com/auth/gmail.modify",  # marcar leído, archivar, papelera (recuperable; nunca borra para siempre)
     "https://www.googleapis.com/auth/tasks",  # tus listas de tareas (leer, agregar, completar)
 ]
 MAX_CUERPO = 3000  # caracteres de un mail que llegan a la IA
@@ -169,7 +170,7 @@ def para_ia_agenda(cuando: str) -> str:
         dia = f"{inicio:%a %d/%m}" if inicio else ""
         lugar = f" en {_limpio(ev.get('location'), 80)}" if ev.get("location") else ""
         nota = f" — {_limpio(ev.get('description'), 160)}" if ev.get("description") else ""
-        filas.append(f"{dia} {_hora(ev)} {_limpio(ev.get('summary') or 'sin título', 80)}{lugar}{nota}".strip())
+        filas.append(f"[{ev.get('id', '')}] {dia} {_hora(ev)} {_limpio(ev.get('summary') or 'sin título', 80)}{lugar}{nota}".strip())
     cuerpo = "\n".join(filas) or "(sin eventos)"
     return filtro.marcar(filtro.revisar(cuerpo), "Google Calendar")
 
@@ -433,3 +434,67 @@ def completar_tarea(fragmento: str, lista: str = "") -> str:
     t = candidatas[0]
     _tasks().tasks().patch(tasklist=lista_id, task=t["id"], body={"status": "completed"}).execute()
     return f"Marqué como hecha: {_limpio(t.get('title'), 60)}."
+
+
+# ------------------------------------------------------------------ más acciones: mails y eventos (siempre con el sí del dueño)
+
+ACCIONES_CORREO = {"leido": ("quita", "UNREAD"), "no_leido": ("pone", "UNREAD"), "archivar": ("quita", "INBOX"),
+                   "papelera": ("papelera", "")}
+MAX_CORREOS_POR_ACCION = 20  # tope de daño por orden
+
+
+def marcar_correos(accion: str, ids: list[str] | None = None, consulta: str = "") -> str:
+    """Marca como leídos / no leídos, archiva o manda a la papelera (recuperable). Por ids o por una búsqueda de Gmail.
+    Máximo 20 mails por orden. Lo llama el sistema solo después del "sí" del dueño."""
+    if accion not in ACCIONES_CORREO:
+        raise GoogleError("No conozco esa acción sobre los mails.")
+    if not tiene_permiso("gmail.modify"):
+        raise GoogleError("Falta el permiso para modificar mails: corré google_auth.py de nuevo.")
+    api = _servicio("gmail", "v1").users().messages()
+    objetivos = [str(i) for i in (ids or []) if str(i).strip()]
+    if not objetivos and consulta.strip():
+        objetivos = [m["id"] for m in buscar(consulta, MAX_CORREOS_POR_ACCION)]
+    if not objetivos:
+        raise GoogleError("No encontré mails para eso.")
+    objetivos = objetivos[:MAX_CORREOS_POR_ACCION]
+    modo, etiqueta = ACCIONES_CORREO[accion]
+    if modo == "papelera":
+        for i in objetivos:
+            api.trash(userId="me", id=i).execute()
+    else:
+        cuerpo = {"ids": objetivos, ("addLabelIds" if modo == "pone" else "removeLabelIds"): [etiqueta]}
+        api.batchModify(userId="me", body=cuerpo).execute()
+    n = len(objetivos)
+    mails = f"{n} mail{'s' if n != 1 else ''}"
+    plural = "s" if n != 1 else ""
+    return {"leido": f"Marqué {mails} como leído{plural}.", "no_leido": f"Marqué {mails} como no leído{plural}.",
+            "archivar": f"Archivé {mails}.", "papelera": f"Mandé {mails} a la papelera."}[accion]
+
+
+def mover_evento(id_evento: str, inicio_iso: str = "", duracion_min: int = 0, titulo: str = "") -> str:
+    """Cambia la hora, la duración o el título de un evento. Lo llama el sistema solo después del "sí" del dueño."""
+    cuerpo: dict = {}
+    if titulo.strip():
+        cuerpo["summary"] = " ".join(titulo.split())[:200]
+    if inicio_iso:
+        try:
+            inicio = datetime.fromisoformat(str(inicio_iso))
+        except ValueError as e:
+            raise GoogleError("No entendí la nueva fecha y hora.") from e
+        if inicio.tzinfo is None:
+            inicio = inicio.astimezone()
+        duracion = max(5, min(int(duracion_min or 60), 24 * 60))
+        cuerpo["start"] = {"dateTime": inicio.isoformat()}
+        cuerpo["end"] = {"dateTime": (inicio + timedelta(minutes=duracion)).isoformat()}
+    if not str(id_evento).strip() or not cuerpo:
+        raise GoogleError("Falta qué evento cambiar y cómo.")
+    _servicio("calendar", "v3").events().patch(calendarId="primary", eventId=str(id_evento), body=cuerpo).execute()
+    return "Evento actualizado."
+
+
+def borrar_evento(id_evento: str) -> str:
+    """Borra un evento (Calendar lo guarda 30 días en su papelera). Lo llama el sistema solo después del "sí" del dueño."""
+    if not str(id_evento).strip():
+        raise GoogleError("Falta qué evento borrar.")
+    _servicio("calendar", "v3").events().delete(calendarId="primary", eventId=str(id_evento)).execute()
+    return "Evento borrado."
