@@ -4,3 +4,10 @@ dev = ["pytest>=8.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E9", "F", "B006", "B904"]  # errores de sintaxis, nombres sin usar o indefinidos, defaults mutables

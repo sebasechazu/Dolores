@@ -9,6 +9,7 @@ Reglas que impone el código (no el modelo):
 """
 from __future__ import annotations
 
+import posixpath
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -29,10 +30,24 @@ SAFETY_CRITICAL = frozenset({
 })
 
 
+def _normalizar(ruta: str) -> str:
+    """Ruta comparable: barras normales, sin "./" inicial ni "..", en minúsculas (Windows no distingue mayúsculas).
+    lstrip("./") quitaba TODOS los puntos iniciales y volvía ".gitignore" en "gitignore": se saltaba la aprobación."""
+    return posixpath.normpath(ruta.strip().replace("\\", "/")).lower()
+
+
+_CRITICOS = frozenset(_normalizar(f) for f in SAFETY_CRITICAL)
+
+
 def needs_approval(files_allowed: list[str]) -> bool:
     """True si la automejora toca un archivo crítico (o no declara qué toca)."""
-    files = {f.replace("\\", "/").lstrip("./") for f in files_allowed}
-    return not files or bool(files & SAFETY_CRITICAL)
+    files = {_normalizar(f) for f in files_allowed}
+    if not files or files & _CRITICOS:
+        return True
+    # una carpeta (o "." o un comodín) que contenga un archivo crítico también cuenta
+    return any(f in (".", "") or "*" in f or any(c.startswith(f + "/") for c in _CRITICOS) for f in files)
+
+
 COMMIT_PREFIX = "dolores:"
 GITIGNORE = """.venv/
 __pycache__/

@@ -12,6 +12,7 @@ import asyncio
 import json
 import os
 import re
+import subprocess
 from dataclasses import asdict, dataclass, field
 
 from . import selfmod, usage
@@ -34,7 +35,7 @@ SUMMARY_MAX = 160  # caracteres: MiniMax tiende a explayarse; Dolores solo neces
 FORBIDDEN = re.compile(r"\b(rm\s+-rf|git\s+(push|reset\s+--hard|clean)|del\s+/s|format\s+[a-z]:|Remove-Item.*-Recurse)\b", re.I)
 # Comandos que Dolores puede correr SIN aprobación: solo consultan o prueban, nunca cambian código.
 _CHECK_ALLOWED = re.compile(
-    r"^(?:git\s+(?:status|log|diff|show|branch|remote\s+-v|ls-files|blame|rev-parse|describe|shortlog|stash\s+list)\b"
+    r"^(?:git\s+(?:status|log|diff|show|branch(?:\s+(?:-a|-r|-v|-vv|--all|--remotes|--list|--show-current|--merged|--no-merged))*\s*$|remote\s+-v|ls-files|blame|rev-parse|describe|shortlog|stash\s+list)\b"
     r"|(?:python3?|py|\"[^\"]*python(?:\.exe)?\")\s+(?:-m\s+(?:pytest|compileall|unittest|mypy|ruff\s+check)|selftest\.py)\b"
     r"|(?:pytest|mypy|ruff\s+check|eslint|tsc\s+--noEmit|cargo\s+(?:test|check|clippy)|go\s+(?:test|vet))\b"
     r"|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|lint|build|typecheck|check)\b"
@@ -42,6 +43,10 @@ _CHECK_ALLOWED = re.compile(
     re.I,
 )
 _CHAINING = re.compile(r"&&|\|\||[;|<>`]|\$\(|\n")
+# Opciones que convierten una consulta en escritura: git diff --output=x escribe un archivo; --fix reescribe código.
+_ESCRIBE = re.compile(r"(?:^|\s)(?:--output(?:=|\s|$)|--fix(?:-dry-run|-type)?\b|--write\b)", re.I)
+# En validate_commands (los escribe el modelo) se tolera "&&" pero no pipes, redirecciones, ";" ni sustituciones.
+_PELIGRO_VALIDACION = re.compile(r"\|\||(?<!\|)\|(?!\|)|[;<>`]|\$\(|\n")
 
 
 def check_command_problem(command: str) -> str | None:
@@ -53,6 +58,8 @@ def check_command_problem(command: str) -> str | None:
         return "no se permiten comandos encadenados, pipes ni redirecciones"
     if FORBIDDEN.search(cmd):
         return "comando destructivo"
+    if _ESCRIBE.search(cmd):
+        return "esa opción escribe archivos: no es una consulta"
     if not _CHECK_ALLOWED.match(cmd):
         return ("solo consultas y pruebas: git status/log/diff/show/branch, tests, lint, build o typecheck. "
                 "Para cambiar algo, mandá un contrato")
@@ -160,6 +167,24 @@ def parse_executor_output(stdout: str) -> tuple[str, dict]:
     return text, {}
 
 
+async def _matar_arbol(proc: asyncio.subprocess.Process) -> None:
+    """Mata el proceso y sus hijos: en Windows proc.kill() solo mata el shell y deja vivo a claude.exe."""
+    if os.name == "nt" and proc.pid:
+        try:
+            await asyncio.to_thread(subprocess.run, ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                                    capture_output=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass
+    try:
+        await asyncio.wait_for(proc.wait(), 10)
+    except asyncio.TimeoutError:
+        pass
+
+
 async def _run(command: str, project: Project, timeout: int, stdin: str | None = None,
                env: dict[str, str] | None = None, tail: bool = True) -> CommandResult:
     proc = await asyncio.create_subprocess_shell(
@@ -173,7 +198,7 @@ async def _run(command: str, project: Project, timeout: int, stdin: str | None =
     try:
         out, err = await asyncio.wait_for(proc.communicate(stdin.encode() if stdin else None), timeout)
     except asyncio.TimeoutError:
-        proc.kill()
+        await _matar_arbol(proc)
         return CommandResult(command, 124, "", f"timeout tras {timeout}s", f"timeout tras {timeout}s")
     so, se = out.decode(errors="replace"), err.decode(errors="replace")
     if not tail:  # salida JSON del ejecutor: se necesita completa para parsearla
@@ -201,9 +226,26 @@ def build_executor_prompt(contract: dict, project: Project) -> str:
     )
 
 
-async def _git_changed(project: Project) -> list[str]:
-    r = await _run("git status --porcelain", project, 30)
-    return [line[3:].strip() for line in r.stdout_tail.splitlines() if line.strip()] if r.exit_code == 0 else []
+async def _git_changed(project: Project) -> list[str] | None:
+    """Archivos que cambiaron según git (la verdad, no el relato de MiniMax); None si git no pudo decirlo.
+
+    -z y --untracked-files=all: sin eso una carpeta nueva sale como "tests/", las rutas con acentos salen entre
+    comillas, y _run recortaba a las últimas 60 líneas (un cambio grande escondía archivos de la auditoría)."""
+    r = await _run("git status --porcelain -z --untracked-files=all", project, 30, tail=False)
+    if r.exit_code != 0:
+        return None
+    entradas, cambios, i = r.stdout_tail.split("\0"), [], 0
+    while i < len(entradas):
+        e = entradas[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        cambios.append(e[3:])
+        if e[0] in "RC" or e[1] in "RC":  # renombrado/copiado: la ruta de origen va en la entrada siguiente
+            if i < len(entradas) and entradas[i]:
+                cambios.append(entradas[i])
+            i += 1
+    return cambios
 
 
 async def execute_contract(contract: dict, project: Project) -> ExecutionReport:
@@ -234,7 +276,7 @@ async def execute_contract(contract: dict, project: Project) -> ExecutionReport:
 async def _execute(contract: dict, project: Project, strict: bool = False) -> ExecutionReport:
     cid = contract["contract_id"]
     for cmd in contract.get("validate_commands", []):
-        if FORBIDDEN.search(cmd):
+        if FORBIDDEN.search(cmd) or _PELIGRO_VALIDACION.search(cmd):
             return ExecutionReport(cid, "rejected", f"Comando prohibido en validación: {cmd}")
     for rel in contract.get("files_allowed", []):
         project.resolve_inside(rel)  # lanza ProjectError si escapa de la raíz
@@ -257,7 +299,10 @@ async def _execute(contract: dict, project: Project, strict: bool = False) -> Ex
 
     # 2) Auditoría: lo que MiniMax tocó vs. lo que el contrato permitía (git es la verdad, no su relato)
     # agents.md lo escribe el backend: no es trabajo de MiniMax y no debe parecer una violación
-    changed = [f for f in (await _git_changed(project) or claimed)
+    visto = await _git_changed(project)
+    if visto is None and strict:  # sin git no hay auditoría, y en el repo de Dolores no se confía en el relato del modelo
+        return ExecutionReport(cid, "failed", "No pude auditar los cambios con git", claimed, [run])
+    changed = [f for f in (visto if visto is not None else claimed)
                if f != "agents.md" and not f.replace("\\", "/").startswith("memoria/")]  # memoria: la escribe Dolores
     allowed = set(contract.get("files_allowed", []))
     outside = [f for f in changed if allowed and f.replace("\\", "/") not in allowed]

@@ -254,3 +254,25 @@ def mark_resolved(project: Project, contract_id: str) -> int:
     if changed:
         write_section(project, "errors", "\n".join(lines))
     return changed
+
+
+CONTRACT_SEQ_PATH = DOLORES_HOME / "contract_seq.json"
+
+
+def next_contract_seq(project: Project) -> int:
+    """Siguiente número de contrato del proyecto. Persiste entre sesiones: antes cada sesión arrancaba en C-0001 y
+    las filas del Error Registry y del Handoff de contratos distintos se confundían."""
+    try:
+        data = json.loads(CONTRACT_SEQ_PATH.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    n = int(data.get(project.project_id, 0)) + 1
+    data[project.project_id] = n
+    try:
+        CONTRACT_SEQ_PATH.parent.mkdir(parents=True, exist_ok=True)
+        CONTRACT_SEQ_PATH.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:  # contar es un extra: sin disco, el número igual sube dentro de la sesión
+        pass
+    return n

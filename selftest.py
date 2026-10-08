@@ -108,6 +108,12 @@ def _run_check_policy():
     for bad in ["git commit -m x", "git push", "git reset --hard", "rm -rf src", "git status && del x",
                 "git log | more", "python script.py", "pip install x", "echo x > a.txt", "npm install"]:
         assert check_command_problem(bad), bad
+    # opciones que convierten una consulta en escritura
+    for bad in ["git diff --output=x.txt", "git log --output x", "git branch -D main", "git branch nueva",
+                "eslint --fix src", "ruff check --fix ."]:
+        assert check_command_problem(bad), bad
+    for ok in ["git branch", "git branch --show-current", "git branch -a", "ruff check ."]:
+        assert check_command_problem(ok) is None, ok
 
 
 @check("comandos rápidos: frases fijas sin IA, pedidos compuestos van a Dolores")
@@ -1256,6 +1262,10 @@ def _selfmod():
         assert selfmod.needs_approval(critical), critical
     for safe in (["public/dolores.css"], ["dolores/voice.py", "prompts/dolores_system.md"], ["app.py"]):
         assert not selfmod.needs_approval(safe), safe
+    # lstrip("./") volvía ".gitignore" en "gitignore" y se saltaba la aprobación; tampoco valían mayúsculas ni carpetas
+    for critical in ([".gitignore"], [".chainlit/config.toml"], ["./.gitignore"], ["Dolores\Executor.py"],
+                     ["dolores/../selftest.py"], ["dolores"], ["."], ["dolores/*.py"]):
+        assert selfmod.needs_approval(critical), critical
 
 
 @check("commit local: por voz y sin confirmación, nunca push")
@@ -1719,6 +1729,91 @@ def _google_pleno():
         asyncio.run(b._gate(nombre, siempre=True)(hacer)({"id": "e1"}))
         assert hechos == [] and b.thread.pending_accion["nombre"] == nombre, nombre
         b.thread.pending_accion = None
+
+
+@check("sesión contaminada: tras leer texto de terceros, actuar en la PC pide el sí aunque no sea modo asistente")
+def _contaminada():
+    import asyncio
+    from dolores.strategist import Brain, ProjectThread
+    b = Brain.__new__(Brain)
+    b.thread = ProjectThread()
+    hechos = []
+
+    async def hacer(args):
+        hechos.append(args)
+        return {"content": [{"type": "text", "text": "ok"}], "is_error": False}
+
+    accion = b._gate("pc_ejecutar", si_contaminado=True)(hacer)
+    asyncio.run(accion({"comando": "dir"}))
+    assert hechos == [{"comando": "dir"}], "limpia: actúa como siempre"
+    b.thread.contaminado = True
+    r = asyncio.run(accion({"comando": "del x"}))
+    assert hechos == [{"comando": "dir"}] and "pending_human_approval" in r["content"][0]["text"]
+    assert b.thread.pending_accion["siempre"] is True, "app.py no puede descartarla fuera del modo asistente"
+
+
+@check("contratos: el número persiste entre sesiones y no se repite")
+def _contract_seq():
+    from dolores.project_manager import Project, next_contract_seq
+    a, b = Project("seq-a", Path(tempfile.mkdtemp())), Project("seq-b", Path(tempfile.mkdtemp()))
+    assert [next_contract_seq(a), next_contract_seq(a), next_contract_seq(b)] == [1, 2, 1]
+
+
+@check("auditoría del ejecutor: carpetas nuevas, tildes, renombrados y más de 60 archivos")
+def _git_changed():
+    import asyncio
+    import subprocess
+    from dolores.executor import _git_changed
+    from dolores.project_manager import Project
+    raiz = Path(tempfile.mkdtemp())
+
+    def git(*a):
+        subprocess.run(["git", *a], cwd=raiz, check=True, capture_output=True)
+
+    git("init", "-q")
+    (raiz / "viejo.txt").write_text("x", encoding="utf-8")
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i")
+    git("mv", "viejo.txt", "nuevo.txt")
+    (raiz / "tests").mkdir()
+    (raiz / "tests" / "a.py").write_text("x", encoding="utf-8")
+    (raiz / "canción útil.txt").write_text("x", encoding="utf-8")
+    (raiz / "masivo").mkdir()
+    for i in range(80):
+        (raiz / "masivo" / f"f{i:02d}.txt").write_text("x", encoding="utf-8")
+    cambios = asyncio.run(_git_changed(Project("t", raiz)))
+    assert "tests/a.py" in cambios and "canción útil.txt" in cambios, cambios
+    assert "nuevo.txt" in cambios and "viejo.txt" in cambios, cambios
+    assert "masivo/f00.txt" in cambios and "masivo/f79.txt" in cambios, "la auditoría no puede recortar a 60 líneas"
+    assert asyncio.run(_git_changed(Project("t", Path(tempfile.mkdtemp())))) is None, "sin git no hay auditoría"
+
+
+@check("validate_commands: sin pipes, redirecciones ni sustituciones")
+def _validate_peligro():
+    from dolores.executor import _PELIGRO_VALIDACION
+    for malo in ["pytest | tee x", "pytest > x", "a; b", "echo `x`", "echo $(x)", "a || b"]:
+        assert _PELIGRO_VALIDACION.search(malo), malo
+    for bueno in ["npm run build && npm test", '"C:\\Python\\python.exe" selftest.py', "pytest -q"]:
+        assert not _PELIGRO_VALIDACION.search(bueno), bueno
+
+
+@check("herramientas del cerebro: todas están en allowed_tools")
+def _allowed_completo():
+    from dolores.project_manager import Project
+    from dolores.strategist import Brain, ProjectThread
+    b = Brain.__new__(Brain)
+    b.thread, b.project, b.asistente = ProjectThread(), Project("t", Path(tempfile.mkdtemp())), False
+    herramientas = [b._contract_tool(), b._memory_tool(), *b._global_memory_tools(), *b._pc_tools(),
+                    *b._recordatorio_tools()]
+    permitidas = b._options().allowed_tools
+    faltan = [t.name for t in herramientas if f"mcp__dolores__{t.name}" not in permitidas]
+    assert not faltan, faltan
+
+
+@check("app: un solo on_chat_end (el segundo pisaba al primero y sesion_viva nunca se apagaba)")
+def _un_on_chat_end():
+    fuente = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    assert fuente.count("@cl.on_chat_end") == 1 and 'state["sesion_viva"] = False' in fuente
 
 
 if __name__ == "__main__":

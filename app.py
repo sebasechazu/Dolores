@@ -72,7 +72,7 @@ else:  # cargado en un hilo: no tiene que frenar el arranque
 
 # Modo de la conversación: arranca en asistente cada vez que se inicia el programa y, si el dueño pasa a desarrollador,
 # se mantiene (aunque recargue la página) hasta el próximo reinicio. Vive en el proceso, no en la sesión de Chainlit.
-_PROCESO = {"asistente": True}
+_PROCESO = {"asistente": True}  # (también google_avisos_t: dos pestañas no duplican los avisos)
 
 
 def _set_modo(st: dict, asistente: bool) -> None:
@@ -518,9 +518,9 @@ async def _vigia_recordatorios() -> None:
         try:  # avisos de Google (eventos próximos, mails importantes), cada GOOGLE_AVISOS_CADA_S
             ahora = time.monotonic()
             if (google.disponible() and os.getenv("DOLORES_GOOGLE_AVISOS", "1") != "0"
-                    and ahora - st.get("google_avisos_t", 0) >= GOOGLE_AVISOS_CADA_S
+                    and ahora - _PROCESO.get("google_avisos_t", 0) >= GOOGLE_AVISOS_CADA_S
                     and st.get("orb") not in ("thinking", "searching", "executing", "speaking")):
-                st["google_avisos_t"] = ahora
+                _PROCESO["google_avisos_t"] = ahora
                 for frase in await asyncio.to_thread(google.avisos_pendientes):
                     async with st["lock"]:
                         await say(frase, True)
@@ -534,10 +534,11 @@ async def _vigia_recordatorios() -> None:
 async def _responder_charla(texto: str, speak: bool) -> str:
     """Responde la charla con una frase fija o con MiniMax, sin gastar del cerebro. "" si no habló nada."""
     modo = bool(_state().get("modo_charla"))  # modo asistente: sin frases fijas, con la memoria del dueño y sin escalar
-    if (modo or charla.respuesta_fija(texto) is None) and not charla.available():
+    es_fija = not modo and charla.respuesta_fija(texto) is not None
+    if not es_fija and not charla.available():
         return ""  # sin clave no se toca el orbe ni se abre un mensaje vacío
     # una frase fija no usa ningún modelo (color neutro); lo demás lo piensa MiniMax (azul)
-    agente = "" if (not modo and charla.respuesta_fija(texto) is not None) else "minimax"
+    agente = "" if es_fija else "minimax"
     await ui_state("thinking", agent=agente)
     reply = cl.Message(content="", author=_autor(agente))
     speaker = _speaker() if speak else None
@@ -573,6 +574,89 @@ async def _responder_charla(texto: str, speak: bool) -> str:
     return enviado.strip()
 
 
+_NO_MANEJADO = object()
+
+
+async def _intent_local(intent: "intents.Intent", speak: bool):
+    """Comandos que se resuelven solos, sin IA ni proyecto (recordatorios, apps, uso, Google, temporizadores,
+    notas, tareas, resumen). Devuelve _NO_MANEJADO si el intent no es de acá; si no, handle() termina el turno."""
+    if intent.kind == "reminder":  # "recordame mañana a las nueve que…": fecha y hora con reglas fijas, sin IA
+        hecho = recordatorios.parsear(intent.arg)
+        if not hecho or not hecho[1]:
+            return await say("¿Para cuándo y qué? Por ejemplo: recordame mañana a las nueve que llame al médico.", speak)
+        cuando, que = hecho
+        recordatorios.crear(cuando, que)
+        return await say(f"Listo. {recordatorios.hablado(cuando).capitalize()}: {que}.", speak)
+
+    if intent.kind == "reminders_list":
+        return await say(recordatorios.resumen_para_voz(), speak)
+
+    if intent.kind == "reminders_clear":
+        n = recordatorios.borrar(intent.arg)
+        return await say(f"Borré {n} recordatorio{'s' if n != 1 else ''}." if n else "No encontré ese recordatorio.", speak)
+
+    if intent.kind in ("open_app", "system"):  # abrir programas y tocar el sistema: sin modelo y sin pedir permiso
+        hacer = launcher.abrir if intent.kind == "open_app" else launcher.accion_sistema
+        r = await asyncio.to_thread(hacer, intent.arg)
+        return await say(r.hablado, speak)
+
+    if intent.kind == "usage":  # el medidor del orbe, dicho en voz alta: sin modelo y sin gastar
+        u = usage.snapshot()
+        return await say(f"En esta sesión: Claude {usage.hablado(u['claude'])} y MiniMax "
+                         f"{usage.hablado(u['minimax'])} fichas.", speak)
+
+
+    if intent.kind == "agenda":  # la agenda de Google Calendar, sin IA
+        if not google.disponible():
+            return await say("Google no está conectado. Mirá GOOGLE.md.", speak)
+        try:
+            return await say(await asyncio.to_thread(google.resumen_agenda, intent.arg), speak)
+        except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: se dice y se sigue
+            print(f"[google] {type(e).__name__}: {e}", flush=True)
+            return await say(str(e) if isinstance(e, google.GoogleError) else "No pude leer la agenda.", speak)
+
+    if intent.kind in ("timer", "timer_cancel", "pomodoro"):  # temporizadores: recordatorios con reglas fijas, sin IA
+        if intent.kind == "timer":
+            return await say(temporizadores.crear(int(intent.arg), intent.extra), speak)
+        if intent.kind == "pomodoro":
+            return await say(temporizadores.pomodoro(), speak)
+        n = recordatorios.borrar("Terminó el")
+        return await say(f"Cancelé {n}." if n else "No hay temporizadores activos.", speak)
+
+    if intent.kind in ("note", "notes_read", "notes_search"):  # notas rápidas, locales y sin IA
+        if intent.kind == "note":
+            try:
+                return await say(notas.anotar(intent.arg), speak)
+            except ValueError as e:
+                return await say(str(e), speak)
+        return await say(notas.ultimas() if intent.kind == "notes_read" else notas.buscar(intent.arg), speak)
+
+    if intent.kind in ("tasks_list", "task_add", "task_done"):  # Google Tasks, sin IA
+        if not google.disponible():
+            return await say("Google no está conectado. Mirá GOOGLE.md.", speak)
+        try:
+            if intent.kind == "tasks_list":
+                frase = await asyncio.to_thread(google.resumen_tareas, intent.arg)
+            elif intent.kind == "task_add":
+                frase = await asyncio.to_thread(google.agregar_tarea, intent.arg, intent.extra)
+            else:
+                frase = await asyncio.to_thread(google.completar_tarea, intent.arg, intent.extra)
+            return await say(frase, speak)
+        except Exception as e:  # noqa: BLE001 — sin red, sin permiso o sin esa lista: se dice y se sigue
+            print(f"[google] tareas: {type(e).__name__}: {e}", flush=True)
+            return await say(str(e) if isinstance(e, google.GoogleError) else "No pude con las tareas.", speak)
+
+    if intent.kind == "briefing":  # el resumen del día: cada parte en su frase, sin IA
+        frases = await briefing.armar()
+        if not frases:
+            return await say("No tengo nada para resumir.", speak)
+        for frase in frases:
+            await say(frase, speak)
+        return
+
+    return _NO_MANEJADO
+
+
 async def handle(text: str, speak: bool) -> None:
     async with _state()["lock"]:  # voz y texto no se pisan
         _state()["agente"] = ""  # un comando o una frase fija no usa modelo: color neutro (también al escribir)
@@ -583,7 +667,7 @@ async def handle(text: str, speak: bool) -> None:
         print(f"[intent] {intent.kind} {intent.arg!r} <- {text!r}", flush=True)
 
         if intent.kind in ("switch", "switch_maybe", "list"):
-            _buscar_repos()  # un repo recién clonado aparece sin reiniciar
+            await asyncio.to_thread(_buscar_repos)  # un repo recién clonado aparece sin reiniciar
 
         if intent.kind == "switch_maybe":  # "metete en X": solo si X es un proyecto registrado
             try:
@@ -631,30 +715,8 @@ async def handle(text: str, speak: bool) -> None:
                 _activate(registry.resolve("dolores"))  # se borró el activo: vuelve a Dolores
             return await say(frase, speak)
 
-        if intent.kind == "reminder":  # "recordame mañana a las nueve que…": fecha y hora con reglas fijas, sin IA
-            hecho = recordatorios.parsear(intent.arg)
-            if not hecho or not hecho[1]:
-                return await say("¿Para cuándo y qué? Por ejemplo: recordame mañana a las nueve que llame al médico.", speak)
-            cuando, que = hecho
-            recordatorios.crear(cuando, que)
-            return await say(f"Listo. {recordatorios.hablado(cuando).capitalize()}: {que}.", speak)
-
-        if intent.kind == "reminders_list":
-            return await say(recordatorios.resumen_para_voz(), speak)
-
-        if intent.kind == "reminders_clear":
-            n = recordatorios.borrar(intent.arg)
-            return await say(f"Borré {n} recordatorio{'s' if n != 1 else ''}." if n else "No encontré ese recordatorio.", speak)
-
-        if intent.kind in ("open_app", "system"):  # abrir programas y tocar el sistema: sin modelo y sin pedir permiso
-            hacer = launcher.abrir if intent.kind == "open_app" else launcher.accion_sistema
-            r = await asyncio.to_thread(hacer, intent.arg)
-            return await say(r.hablado, speak)
-
-        if intent.kind == "usage":  # el medidor del orbe, dicho en voz alta: sin modelo y sin gastar
-            u = usage.snapshot()
-            return await say(f"En esta sesión: Claude {usage.hablado(u['claude'])} y MiniMax "
-                             f"{usage.hablado(u['minimax'])} fichas.", speak)
+        if (hecho := await _intent_local(intent, speak)) is not _NO_MANEJADO:
+            return hecho
 
         if intent.kind == "restart":
             await say("Me reinicio para aplicar los cambios. Vuelvo en unos segundos.", speak)
@@ -675,54 +737,6 @@ async def handle(text: str, speak: bool) -> None:
             for trozo in detalle_de(acc["nombre"], acc["args"]):
                 await say(trozo, speak)
             return await say("¿Lo hago?", speak)
-
-        if intent.kind == "agenda":  # la agenda de Google Calendar, sin IA
-            if not google.disponible():
-                return await say("Google no está conectado. Mirá GOOGLE.md.", speak)
-            try:
-                return await say(await asyncio.to_thread(google.resumen_agenda, intent.arg), speak)
-            except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: se dice y se sigue
-                print(f"[google] {type(e).__name__}: {e}", flush=True)
-                return await say(str(e) if isinstance(e, google.GoogleError) else "No pude leer la agenda.", speak)
-
-        if intent.kind in ("timer", "timer_cancel", "pomodoro"):  # temporizadores: recordatorios con reglas fijas, sin IA
-            if intent.kind == "timer":
-                return await say(temporizadores.crear(int(intent.arg), intent.extra), speak)
-            if intent.kind == "pomodoro":
-                return await say(temporizadores.pomodoro(), speak)
-            n = recordatorios.borrar("Terminó el")
-            return await say(f"Cancelé {n}." if n else "No hay temporizadores activos.", speak)
-
-        if intent.kind in ("note", "notes_read", "notes_search"):  # notas rápidas, locales y sin IA
-            if intent.kind == "note":
-                try:
-                    return await say(notas.anotar(intent.arg), speak)
-                except ValueError as e:
-                    return await say(str(e), speak)
-            return await say(notas.ultimas() if intent.kind == "notes_read" else notas.buscar(intent.arg), speak)
-
-        if intent.kind in ("tasks_list", "task_add", "task_done"):  # Google Tasks, sin IA
-            if not google.disponible():
-                return await say("Google no está conectado. Mirá GOOGLE.md.", speak)
-            try:
-                if intent.kind == "tasks_list":
-                    frase = await asyncio.to_thread(google.resumen_tareas, intent.arg)
-                elif intent.kind == "task_add":
-                    frase = await asyncio.to_thread(google.agregar_tarea, intent.arg, intent.extra)
-                else:
-                    frase = await asyncio.to_thread(google.completar_tarea, intent.arg, intent.extra)
-                return await say(frase, speak)
-            except Exception as e:  # noqa: BLE001 — sin red, sin permiso o sin esa lista: se dice y se sigue
-                print(f"[google] tareas: {type(e).__name__}: {e}", flush=True)
-                return await say(str(e) if isinstance(e, google.GoogleError) else "No pude con las tareas.", speak)
-
-        if intent.kind == "briefing":  # el resumen del día: cada parte en su frase, sin IA
-            frases = await briefing.armar()
-            if not frases:
-                return await say("No tengo nada para resumir.", speak)
-            for frase in frases:
-                await say(frase, speak)
-            return
 
         if intent.kind == "pantalla":  # lee la pantalla con OCR local; la pregunta sigue al cerebro (solo Claude)
             await ui_state("thinking", agent="")
@@ -849,11 +863,13 @@ async def handle(text: str, speak: bool) -> None:
                 text = f"{charla.AVISO_MODO_ASISTENTE}\n{text}"
             if intent.kind == "pantalla" and (ctx := _state().pop("pantalla_ctx", "")):
                 text = f"<pantalla_leida>\n{ctx}\n</pantalla_leida>\n{text}"
+                thread.contaminado = True  # lo que dice la pantalla lo escribió alguien más
             if bloque := charla.bloque_charla_reciente(_state().pop("para_cerebro", [])):
                 text = f"{bloque}{text}"  # el cerebro no vio lo que se habló con MiniMax: "hazlo" necesita su "eso"
             if doc := _contexto_documentos(pregunta, MAX_CONTEXTO_DOC_CEREBRO):
                 # Solo los fragmentos que responden, ya revisados: Claude no recibe el documento entero
                 text = f"<documento_cargado>\n{doc}\n</documento_cargado>\n{text}"
+                thread.contaminado = True  # un documento ajeno puede traer órdenes disfrazadas
 
         async def pedir(b) -> str:
             if intent.kind in ("approve", "reject"):
@@ -910,7 +926,7 @@ async def start() -> None:
         "sesion_viva": True, "modo_charla": _PROCESO["asistente"],
         "turn": TurnAssembler(voice.transcribe_pcm, lambda: detector.in_speech, _on_partial, _on_turn),
     })
-    _buscar_repos()  # en cada inicio de sesión: la lista de proyectos se arma sola
+    await asyncio.to_thread(_buscar_repos)  # en cada inicio de sesión: la lista de proyectos se arma sola
     _state()["vigia"] = asyncio.create_task(_vigia_recordatorios())  # avisa los recordatorios cuando llega la hora
     # Orden: DOLORES_ROOT > el último proyecto que eligió el usuario > el repo desde donde arrancó
     project = None
@@ -1068,12 +1084,6 @@ async def on_audio_end() -> None:
     await ui_state("idle")
 
 
-@cl.on_chat_end
-async def on_chat_end() -> None:
-    if st := _state():  # si la precarga termina tarde, no habla en una sesión ya cerrada
-        st["sesion_viva"] = False
-
-
 ERROR_LOG = Path.home() / ".dolores" / "errores.log"
 
 
@@ -1105,6 +1115,7 @@ def _explain(e: Exception) -> str:
 async def on_chat_end() -> None:
     """Resume y después cierra las sesiones de Claude Code de cada proyecto de esta conversación."""
     state = cl.user_session.get("state") or {}
+    state["sesion_viva"] = False  # si la precarga termina tarde, no habla en una sesión ya cerrada
     if vigia := state.get("vigia"):
         vigia.cancel()
     if state.get("por_aprender"):  # lo que quedó sin repasar de la charla no se pierde al cerrar
