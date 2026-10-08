@@ -2170,6 +2170,17 @@ def _aviso_de_reinicio():
     assert "selfmod.ultimo_cambio" in fuente and "Apliqué:" in fuente
 
 
+@check("bienvenida: el pedido a Google sale mientras suena el saludo y todo pasa por una sola locución (sin silencio en medio)")
+def _bienvenida_sin_corte():
+    fuente = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    f = fuente[fuente.index("async def _bienvenida"):fuente.index("@cl.on_audio_chunk")]
+    assert f.index("create_task") < f.index("voz.feed(aviso"), "primero se pide el resumen, después se saluda"
+    assert f.count("_speaker(") == 1 and "await say(" not in f and f.count("voz.finish()") == 1
+    from dolores import voice
+    voz = voice.Speaker.__init__.__defaults__  # el tope de palabras es configurable
+    assert "max_words" in voice.Speaker.__init__.__code__.co_varnames
+
+
 if __name__ == "__main__":
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)

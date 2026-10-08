@@ -175,10 +175,13 @@ async def _send_pcm(pcm: bytes, track: str) -> None:
     await cl.context.emitter.send_audio_chunk(cl.OutputAudioChunk(mimeType="pcm16", data=pcm, track=track))
 
 
-def _speaker() -> voice.Speaker:
+BIENVENIDA_MAX_PALABRAS = 90  # el saludo y la agenda del día juntos
+
+
+def _speaker(max_words: int | None = None) -> voice.Speaker:
     async def on_speak(seconds: float, sentence: str) -> None:
         await ui_state("speaking", sentence, ms=int(seconds * 1000))
-    return voice.Speaker(_send_pcm, _state()["clock"], on_speak=on_speak)
+    return voice.Speaker(_send_pcm, _state()["clock"], on_speak=on_speak, max_words=max_words or voice.MAX_SPOKEN_WORDS)
 
 
 # ------------------------------------------------------------------ UI hooks para el Estratega
@@ -1098,16 +1101,33 @@ async def _preparar_y_saludar(st: dict) -> None:
 
 
 async def _bienvenida(aviso: str) -> None:
-    """La bienvenida hablada y, una vez por día, el resumen de la agenda."""
-    await say(aviso)
+    """La bienvenida hablada y, una vez por día, el resumen de la agenda, como UNA sola locución.
+
+    Antes se decía el saludo, se esperaba la respuesta de Google (hasta 10 s) y recién ahí se empezaba a sintetizar el
+    resumen: entre una cosa y otra había un silencio que sonaba a corte. Ahora el pedido a Google sale mientras suena el
+    saludo y las dos frases pasan por el mismo Speaker, que sintetiza la segunda sin esperar a que termine la primera."""
+    resumen_tarea = None
     if google.disponible() and os.getenv("DOLORES_GOOGLE_RESUMEN", "1") != "0":  # la agenda de hoy, una vez por día
-        try:
-            if resumen := await asyncio.wait_for(asyncio.to_thread(google.resumen_del_dia), timeout=10):
-                await say(resumen)
-                if charla.menciona_correo(resumen):
-                    _state()["correo_turnos"] = charla.CORREO_TURNOS
-        except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: el saludo ya salió
-            print(f"[google] resumen del día: {type(e).__name__}: {e}", flush=True)
+        resumen_tarea = asyncio.create_task(asyncio.wait_for(asyncio.to_thread(google.resumen_del_dia), timeout=10))
+    proyecto = _active().project_id if _active() else "sin_proyecto"
+    await cl.Message(content=aviso, author="Dolores").send()
+    chatlog.log_turn(proyecto, "dolores", aviso)
+    voz = _speaker(max_words=BIENVENIDA_MAX_PALABRAS)  # saludo + resumen: más que las 40 palabras de una respuesta
+    voz.feed(aviso + "\n")
+    try:
+        resumen = await resumen_tarea if resumen_tarea else ""
+    except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: el saludo sale igual
+        print(f"[google] resumen del día: {type(e).__name__}: {e}", flush=True)
+        resumen = ""
+    try:
+        if resumen:
+            await cl.Message(content=resumen, author="Dolores").send()
+            chatlog.log_turn(proyecto, "dolores", resumen)
+            voz.feed(resumen + "\n")
+            if charla.menciona_correo(resumen):
+                _state()["correo_turnos"] = charla.CORREO_TURNOS
+    finally:
+        await voz.finish()
 
 
 @cl.on_audio_chunk
