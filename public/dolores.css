@@ -167,7 +167,18 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
 
 /* ---------- separación de la etiqueta y del orbe ---------- */
 #dolores-stage .project { top: 28px; font-size: 14px; }
-#dolores-orb { --size: min(82vw, 62vh, 560px); }
+/* El orbe nunca debe recortarse: afuera del círculo están el halo (::before, inset -14px) y la escala
+   máxima de breathe/speak (1.08). --orb-grow junta esos tres, y el cálculo deja, además, el padding del
+   escenario (16px a los lados, 24px arriba y 96px abajo) más un margen de aire. Así el anillo completo
+   entra en cualquier ventana: 1920x1080 y 1366x768 quedan en el tope de 480px, y en pantallas chicas
+   manda el límite de la ventana. */
+#dolores-stage { --orb-grow: 1.08; --orb-air: 72px; }
+#dolores-orb {
+  --size: min(
+    calc((100vw - var(--orb-air)) / var(--orb-grow)),
+    calc((100vh - 160px) / var(--orb-grow)),
+    480px);
+}
 
 /* ---------- quién piensa: el color del orbe sigue al modelo ----------
    El servidor manda data-agent (public/dolores.js lo copia al escenario) y todo lo que usa --primary se tiñe junto:
