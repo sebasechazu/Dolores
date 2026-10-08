@@ -114,6 +114,9 @@ _DEBUG_OFF = re.compile(
     r"|(?:reanud\w*|retom\w*|reactiv\w*|activ\w*|inici\w*|volv\w*)\s+(?:las\s+|mis\s+|tus\s+)?funciones\s+motoras"
     r"|(?:sal\w*|termin\w*|cerr\w*|desactiv\w*|apag\w*)\s+(?:de[l]?\s+|el\s+)?(?:modo\s+)?(?:debug|depuracion)"
     r"|fin\s+(?:de[l]?\s+)?(?:modo\s+)?(?:debug|depuracion))\b", re.I)
+# La voz oye "detén" como "de tienen" o "de tem": lo que identifica la orden es "funciones motoras" en una frase corta.
+_FUNC_MOTORAS = re.compile(r"funciones?\s+motor\w*", re.I)
+_DEBUG_VUELTA = re.compile(r"(?:reanud|retom|reactiv|activ|inici|volv|encend|prend)\w*", re.I)
 _LOWPOWER_ON = re.compile(
     r"^(?:/lowpower"
     r"|(?:modo\s+)?(?:de\s+)?bajo\s+consumo"
@@ -331,6 +334,8 @@ def parse(text: str, pending_approval: bool) -> Intent:
             return Intent("approve")
         if _NO.match(t):
             return Intent("reject")
+    if len(t.split()) <= 7 and _FUNC_MOTORAS.search(t):
+        return Intent("debug_off" if _DEBUG_VUELTA.search(t) else "debug_on")
     if _DEBUG_OFF.match(t):
         return Intent("debug_off")
     if _DEBUG_ON.match(t):

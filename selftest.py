@@ -1343,7 +1343,8 @@ def _asistente_sin_turnos():
 @check("modo debug: 'detené las funciones motoras' apunta a Dolores y 'reanudá' vuelve")
 def _debug_intents():
     from dolores import intents
-    for dicho in ("Detén funciones motoras", "detené las funciones motoras", "modo debug"):
+    for dicho in ("Detén funciones motoras", "detené las funciones motoras", "modo debug", "De tienen funciones motoras.",
+                  "De tem funciones motoras", "Detén las funciones motores"):
         assert intents.parse(dicho, False).kind == "debug_on", dicho
     for dicho in ("Reanudá las funciones motoras", "salí del modo debug"):
         assert intents.parse(dicho, False).kind == "debug_off", dicho
