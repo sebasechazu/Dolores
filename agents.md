@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-08T22:21:44Z
+last_sync: 2026-10-08T22:31:56Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -87,7 +87,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 <!-- DOLORES:BEGIN errors -->
 | Fecha | Contrato | Comando | Exit | Firma del error | Estado |
 |-------|----------|---------|------|-----------------|--------|
-| 2026-10-03 20:15 | C-0001 | `minimax` | -1 | MiniMax bloqueado: El ejecutor no tiene shell ni herramienta de borrado de archivos / REVERTIDO: el código quedó como an | resuelto |
 | 2026-10-03 21:11 | C-0001 | `minimax` | -1 | MiniMax tocó archivos fuera del contrato: ['tests/'] / REVERTIDO: el código quedó como antes. | resuelto |
 | 2026-10-03 21:14 | C-0002 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | C:\Dolores\.venv\Scripts\python.exe: No module named pytest | abierto |
 | 2026-10-03 21:16 | C-0003 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | E       AssertionError: assert ('chat', '/undo') == ('undo', '') | abierto |
@@ -97,10 +96,11 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 | 2026-10-03 21:35 | C-0001 | `python selftest.py` | 1 | Traceback (most recent call last): | resuelto |
 | 2026-10-03 23:07 | C-0001 | `minimax` | -1 | Sin snapshot no hay automejora: git add -A -- . :(exclude)memoria: The following paths are ignored by one of your .gitig | resuelto |
 | 2026-10-03 23:09 | C-0002 | `minimax` | -1 | Sin snapshot no hay automejora: git add -A -- . :(exclude)memoria: The following paths are ignored by one of your .gitig | abierto |
+| 2026-10-08 19:31 | C-0002 | `"C:\Dolores\.venv\Scripts\python.exe" selftest.py` | 1 | ok   permisos de agents.md: Dolores no escribe errors ni handoff | abierto |
 <!-- DOLORES:END errors -->
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Reemplacé Tu historia y Tu relación con tu creador por el arco completo | Aplicado al reiniciar.
+**C-0002** · failed · Regla agregada: fuera de debug no se nombra ni sugiere el modo debug | REVERTIDO: el código quedó como antes.
 Archivos: prompts/dolores_system.md
 <!-- DOLORES:END handoff -->
