@@ -104,7 +104,9 @@
         <div class="cap-dolores"></div>
       </div>
       <div class="hint">Espacio también inicia o detiene</div>
-      <button class="dolores-link history-btn">Ver historial</button>`;
+      <button class="dolores-link history-btn" aria-label="Ver historial" title="Ver historial">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      </button>`;
     document.body.appendChild(stage);
 
     // Los medidores de uso viven fuera del stage: solo se ven con el historial abierto.
