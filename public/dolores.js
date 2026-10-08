@@ -8,6 +8,7 @@
   let state = "loading";      // hasta que el servidor avisa que cargó (/dolores-ready): orbe girando, sin ofrecer hablar
   let lowpower = false;        // MiniMax piensa en vez de Claude: el orbe se ve azul
   let agent = "";              // quién piensa ahora: "claude" | "minimax" | "executor" | "" (el CSS lo traduce a color)
+  let lastModo = "";
   let projectName = "", modoName = "";  // la etiqueta del orbe: "proyecto · modo"
   let active = false;          // conversación de voz abierta
   let speakingUntil = 0;
@@ -118,6 +119,12 @@
     stage.dataset.state = state;
     stage.dataset.lowpower = lowpower ? "1" : "0";  // public/dolores.css tiñe el orbe con esto
     stage.dataset.modo = modoName || "asistente";  // los anillos del orbe (public/dolores.css)
+    if (lastModo && lastModo !== stage.dataset.modo) {  // cambio de modo: un destello del color nuevo cruza la pantalla
+      stage.classList.remove("modo-flash");
+      void stage.offsetWidth;
+      stage.classList.add("modo-flash");
+    }
+    lastModo = stage.dataset.modo;
     stage.dataset.agent = agent;                    // y con esto: violeta Claude, azul MiniMax, verde ejecutando
   }
 

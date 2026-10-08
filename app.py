@@ -665,8 +665,7 @@ async def handle(text: str, speak: bool) -> None:
             _set_modo(st, False)  # el debug es desarrollador: Claude planifica y MiniMax edita
             _activate(registry.resolve("dolores"), recordar=False)
             await ui_state(st.get("orb") or "idle")
-            vuelta = f" Decí reanudá las funciones motoras para volver a {origen}." if origen else ""
-            return await say(f"Modo debug. Funciones motoras detenidas: actúo sobre mí misma.{vuelta}", speak)
+            return await say("Modo debug.", speak)
 
         if intent.kind == "debug_off":
             st = _state()
@@ -676,8 +675,7 @@ async def handle(text: str, speak: bool) -> None:
             if origen:
                 _activate(registry.resolve(origen))
             await ui_state(st.get("orb") or "idle")
-            return await say(f"Funciones motoras reanudadas. Seguimos en {origen}." if origen
-                             else "Funciones motoras reanudadas.", speak)
+            return await say("Debug apagado.", speak)
 
         if intent.kind in ("lowpower_on", "lowpower_off"):
             on = lowpower.set(intent.kind == "lowpower_on")
@@ -699,7 +697,7 @@ async def handle(text: str, speak: bool) -> None:
                     thread = _thread(project)
                 await ui_state(st.get("orb") or "idle")
                 if charla.es_solo_orden(text):
-                    return await say("Modo asistente. Contame lo que quieras.", speak)
+                    return await say("Modo asistente.", speak)
             elif st.get("modo_charla"):
                 _set_modo(st, False)
                 _segundo_plano(_aprender_ahora())  # lo que quedó sin repasar se guarda al cerrar
@@ -712,8 +710,7 @@ async def handle(text: str, speak: bool) -> None:
                         pass
                 await ui_state(st.get("orb") or "idle")
                 if charla.es_solo_orden(text):
-                    return await say(f"Modo desarrollador. Proyecto {project.project_id}." if project
-                                     else "Modo desarrollador.", speak)
+                    return await say("Modo desarrollador.", speak)
             else:
                 _set_modo(st, False)
 
