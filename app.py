@@ -929,6 +929,12 @@ async def _preparar_y_saludar(st: dict) -> None:
     if aviso := st.pop("aviso", None):  # primera vez en esta sesión: bienvenida o aviso de regreso, hablados
         print("[voz] bienvenida hablada", flush=True)
         await say(aviso)
+        if google.disponible() and os.getenv("DOLORES_GOOGLE_RESUMEN", "1") != "0":  # la agenda de hoy, una vez por día
+            try:
+                if resumen := await asyncio.wait_for(asyncio.to_thread(google.resumen_del_dia), timeout=10):
+                    await say(resumen)
+            except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: el saludo ya salió
+                print(f"[google] resumen del día: {type(e).__name__}: {e}", flush=True)
     elif st.get("mic") and _active():
         # Un sonido corto en vez de una frase: no tapa al usuario si empieza a hablar enseguida.
         # No cuenta para el half-duplex: dura menos que lo mínimo que el detector toma como voz.

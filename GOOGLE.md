@@ -31,6 +31,7 @@ Cuando diga "Listo: Google conectado", reiniciá Dolores.
 - Resumir y buscar mails, leerlos, redactar respuestas (con Claude: el contenido de tus mails no va a MiniMax).
 - Crear eventos y enviar mails: **siempre te pregunta y espera tu "sí" por voz** antes de hacerlo.
 - Avisos: un evento que empieza en 10 minutos y los mails importantes nuevos. Se apagan con `DOLORES_GOOGLE_AVISOS=0`.
+- Al arrancar (una vez por día) dice la agenda de hoy y cuántos mails importantes hay sin leer. Se apaga con `DOLORES_GOOGLE_RESUMEN=0`.
 
 ## Revocar
 Google → Cuenta → Seguridad → Accesos de terceros → Dolores → Quitar acceso. Y borrá `memoria\google\token.json`.

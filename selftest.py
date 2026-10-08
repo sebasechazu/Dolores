@@ -1499,6 +1499,32 @@ def _google():
     assert tercera == ["Llegó un mail de Ana: Urgente."], tercera
 
 
+@check("google: el resumen de la agenda al arrancar se dice una sola vez por día")
+def _google_resumen():
+    import tempfile
+    from datetime import datetime, timedelta
+    from pathlib import Path
+    from dolores import google
+    ahora = datetime(2026, 10, 8, 9, 0).astimezone()
+    orig = (google.AVISADOS, google.DIR, google.eventos, google.buscar)
+    with tempfile.TemporaryDirectory() as tmp:
+        google.DIR, google.AVISADOS = Path(tmp), Path(tmp) / "a.json"
+        google.eventos = lambda d, h, maximo=10: [{"summary": "Dentista", "start": {"dateTime": (ahora + timedelta(hours=3)).isoformat()}}]
+        google.buscar = lambda c, maximo=5: [{"id": "1"}, {"id": "2"}]
+        try:
+            primero = google.resumen_del_dia(ahora)
+            segundo = google.resumen_del_dia(ahora + timedelta(hours=1))
+            manana = google.resumen_del_dia(ahora + timedelta(days=1))
+            google.eventos = lambda d, h, maximo=10: []
+            google.buscar = lambda c, maximo=5: []
+            vacio = google.resumen_del_dia(ahora + timedelta(days=2))
+        finally:
+            google.AVISADOS, google.DIR, google.eventos, google.buscar = orig
+    assert primero == "Hoy tenés: 12:00 Dentista. Y 2 mails importantes sin leer.", primero
+    assert segundo == "" and manana.startswith("Hoy tenés"), (segundo, manana)
+    assert vacio == "Hoy no tenés nada agendado.", vacio
+
+
 if __name__ == "__main__":
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)

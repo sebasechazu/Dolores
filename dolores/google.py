@@ -322,3 +322,23 @@ def avisos_pendientes(minutos: int = 10, ahora: datetime | None = None) -> list[
     corte = (ahora - timedelta(days=2)).isoformat()
     _guardar_avisados({"eventos": {k: v for k, v in vistos_ev.items() if v > corte}, "mails": vistos_mail[-200:]})
     return frases[:3]
+
+
+def resumen_del_dia(ahora: datetime | None = None) -> str:
+    """Lo que Dolores dice al arrancar: la agenda de hoy y cuántos mails importantes hay sin leer. Una vez por día
+    (un reinicio por una automejora no lo repite). "" si ya se dijo hoy."""
+    ahora = ahora or _ahora()
+    datos = _avisados()
+    if datos.get("resumen") == ahora.date().isoformat():
+        return ""
+    hasta = ahora.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    partes = ["Hoy no tenés nada agendado." if not (evs := eventos(ahora, hasta)) else "Hoy tenés: " + texto_agenda(evs)]
+    try:
+        mails = buscar("is:unread is:important newer_than:2d", MAX_RESULTADOS)
+    except Exception:  # noqa: BLE001 — la agenda sola ya sirve
+        mails = []
+    if mails:
+        partes.append(f"Y {len(mails)} mail{'s' if len(mails) > 1 else ''} importante{'s' if len(mails) > 1 else ''} sin leer.")
+    datos["resumen"] = ahora.date().isoformat()
+    _guardar_avisados(datos)
+    return " ".join(partes)
