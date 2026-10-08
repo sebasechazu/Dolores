@@ -779,7 +779,7 @@ async def _intent_modos(intent: "intents.Intent", project: Project | None, speak
     if intent.kind == "debug_off":
         st = _state()
         if "debug_de" not in st:
-            return await say("No estoy en modo debug.", speak)
+            return await say(SOLO_DEBUG, speak)  # fuera de debug no se nombra ni se confirma que exista
         origen = st.pop("debug_de")
         if origen:
             _activate(registry.resolve(origen))

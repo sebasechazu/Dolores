@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-08T22:31:56Z
+last_sync: 2026-10-08T22:33:59Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -89,7 +89,7 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 |-------|----------|---------|------|-----------------|--------|
 | 2026-10-03 21:11 | C-0001 | `minimax` | -1 | MiniMax tocó archivos fuera del contrato: ['tests/'] / REVERTIDO: el código quedó como antes. | resuelto |
 | 2026-10-03 21:14 | C-0002 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | C:\Dolores\.venv\Scripts\python.exe: No module named pytest | abierto |
-| 2026-10-03 21:16 | C-0003 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | E       AssertionError: assert ('chat', '/undo') == ('undo', '') | abierto |
+| 2026-10-03 21:16 | C-0003 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | E       AssertionError: assert ('chat', '/undo') == ('undo', '') | resuelto |
 | 2026-10-03 21:17 | C-0004 | `.venv\Scripts\python.exe -m pytest tests/ -q` | 1 | E       AssertionError: assert 'mañana reiniate' == 'mañana reiniciate' | abierto |
 | 2026-10-03 21:18 | C-0005 | `minimax` | -1 | MiniMax bloqueado: El archivo a editar no existe; hay que rehacer C-0004 primero / REVERTIDO: el código quedó como antes | abierto |
 | 2026-10-03 21:30 | C-0001 | `python -m pytest tests -q` | 1 | C:\Users\sebas\AppData\Local\Python\pythoncore-3.14-64\python.exe: No module named pytest | resuelto |
@@ -101,6 +101,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0002** · failed · Regla agregada: fuera de debug no se nombra ni sugiere el modo debug | REVERTIDO: el código quedó como antes.
+**C-0003** · ok · Fallback fuera de debug dice 'no puedo hacer en este modo', sin nombrar debug | Aplicado al reiniciar.
 Archivos: prompts/dolores_system.md
 <!-- DOLORES:END handoff -->

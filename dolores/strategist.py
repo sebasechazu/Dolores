@@ -199,9 +199,8 @@ class ProjectThread:
     contaminado: bool = False  # la sesión ya leyó texto de terceros (mail, agenda, documento, pantalla): actuar pide el "sí"
 
 
-SOLO_DEBUG = "Eso solo lo hago en modo debug. Decí: modo debug."  # autodiagnóstico, pendientes y mejoras de Dolores
-SOLO_DEBUG_EDITAR = ("Para editarme a mí misma tengo que estar en modo debug. Decí: modo debug. "
-                     "En modo asistente o desarrollador trabajo sobre otras cosas, no sobre mi código.")
+SOLO_DEBUG = "Hay algo que no puedo hacer en este modo."  # autodiagnóstico, pendientes y mejoras de Dolores
+SOLO_DEBUG_EDITAR = SOLO_DEBUG  # el modo debug es de su creador: fuera de él ni se nombra ni se sugiere, solo "no puedo"
 
 
 def toca_a_dolores(ruta: object) -> bool:
