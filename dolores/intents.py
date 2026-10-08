@@ -205,7 +205,7 @@ _LO = r"(?:\s+(?:lo|la|los|las|eso|esto|todo\s+eso))?"
 _SOLO_SOBRA = re.compile(r"\b(?:a\s+fondo|con\s+(?:claude|cloud|minimax)|en\s+profundidad|por\s+favor|porfa|ahora)\b", re.I)
 _WEB = r"(?:internet|la\s+web|google|la\s+red|linea|online)"
 _WEB_SOLO = re.compile(rf"^{_PEDIDO}{_BUSCAR}{_LO}\s+(?:en|por|a\s+traves\s+de)\s+{_WEB}(?P<r>(?:\s+\S+){{0,3}})$", re.I)
-_WEB_ANTES = re.compile(rf"^{_PEDIDO}{_BUSCAR}{_LO}\s+(?:\S+\s+){{0,4}}?(?:en|por|a\s+traves\s+de)\s+{_WEB}\b[\s,:.;]*"
+_WEB_ANTES = re.compile(rf"^{_PEDIDO}{_BUSCAR}{_LO}\s+(?:\S+\s+){{0,4}}?(?:en|por|a\s+traves\s+de)\s+{_WEB}\b[\s,:.;?!¿¡]*"
                         rf"(?:(?:sobre|acerca\s+de)\s+)?(?P<q>.+)$", re.I)
 _WEB_DESPUES = re.compile(rf"^{_PEDIDO}{_BUSCAR}\s+(?P<q>.+?)\s+(?:en|por)\s+{_WEB}(?P<r>(?:\s+\S+){{0,4}})$", re.I)
 _WEB_DICE = re.compile(rf"^(?:que\s+dice|que\s+hay\s+en|que\s+se\s+sabe\s+en)\s+{_WEB}\s+(?:sobre|de|acerca\s+de)\s+(?P<q>.+)$", re.I)
@@ -224,7 +224,20 @@ def _alineado(text: str, t: str) -> str:
 
 
 def _web(t: str, text: str) -> tuple[str, str] | None:
-    """(consulta, motor) si la frase pide buscar en internet; None si no."""
+    """(consulta, motor) si la frase pide buscar en internet; None si no.
+
+    El pedido puede venir después de un preámbulo: "Perfecto. Dolores, ¿puedes buscar información en internet? Sobre…".
+    Los patrones están anclados al principio, así que si la frase entera no encaja se prueba desde cada oración."""
+    if (r := _web_desde(t, text)) is not None:
+        return r
+    for corte in re.finditer(r"[.!?]+\s+", t):
+        resto = _LEADING.sub("", t[corte.end():]).lstrip("¿¡ ").strip()
+        if resto and (r := _web_desde(resto, text)) is not None:
+            return r
+    return None
+
+
+def _web_desde(t: str, text: str) -> tuple[str, str] | None:
     original = _alineado(text, t)
     if m := _WEB_SOLO.match(t):  # "buscalo en internet": sin tema propio, es el de la charla (lo completa app.py)
         motor = "minimax" if _MOTOR_MINIMAX.search(t) else "claude" if _MOTOR_CLAUDE.search(t) else "minimax"

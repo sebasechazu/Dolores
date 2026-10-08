@@ -990,6 +990,11 @@ async def handle(text: str, speak: bool) -> None:
             if reply.content:
                 chatlog.log_turn(project.project_id, 'dolores', reply.content)
 
+        if thread.web_request:  # el cerebro pidió buscar: lo hace el investigador aparte (sin darle internet al cerebro)
+            (consulta, motor), thread.web_request = thread.web_request, None
+            diagnostico.marcar(via="cerebro → investigador web", razon=f"pidió buscar: {consulta[:60]}")
+            await _buscar_en_la_web(consulta, motor, speak)
+
         if thread.switch_request:  # Dolores pidió cambiar de proyecto (ya validado contra el registro)
             target, thread.switch_request = thread.switch_request, None
             await _switch_to(target, speak)

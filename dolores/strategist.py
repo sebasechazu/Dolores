@@ -193,6 +193,7 @@ class ProjectThread:
     notas: list = field(default_factory=list)  # lo que pasó sin pasar por el modelo: entra al próximo turno
     switch_request: Project | None = None  # lo ejecuta la app al terminar el turno
     restart_request: bool = False  # ídem: la app reinicia cuando Dolores termina de hablar
+    web_request: tuple | None = None  # (consulta, motor): el cerebro pidió buscar en internet; la hace el investigador aparte
     escalar_motivo: str = ""  # el cerebro barato pidió pasar el turno a Claude (necesita_claude): lo atiende app.py
     contaminado: bool = False  # la sesión ya leyó texto de terceros (mail, agenda, documento, pantalla): actuar pide el "sí"
 
@@ -253,6 +254,7 @@ _PREGUNTAS: dict[str, Callable[[dict], str]] = {
     "crear_proyecto": lambda a: f"¿Creo el proyecto {_corto(a.get('nombre'), 6)}?",
     "borrar_proyecto": lambda a: (f"¿Borro el proyecto {_corto(a.get('nombre'), 6)}"
                                   f"{' y su carpeta' if a.get('carpeta') else ''}?"),
+    "buscar_en_internet": lambda a: f"¿Busco en internet {_corto(a.get('consulta'), 10)}?",
     "git_commit": lambda a: f"¿Hago commit: {_corto(a.get('message'))}?",
     "restart_self": lambda a: "¿Me reinicio?",
     "google_tarea_agregar": lambda a: (f"¿Agrego {_corto(a.get('titulo'), 10)} a "
@@ -333,14 +335,14 @@ class Brain:
         self.thread.notas.extend(notas)  # el modelo se entera en su próximo turno
         return frase
 
-    def _gate(self, nombre: str, siempre: bool = False, si_contaminado: bool = False):
+    def _gate(self, nombre: str, siempre: bool = False, si_contaminado: bool = False, libre_en_asistente: bool = False):
         """La herramienta no actúa: queda pendiente hasta que el dueño diga "sí" por voz. En modo asistente vale para
         todo lo que actúa; con siempre=True (enviar un mail, crear un evento) vale en cualquier modo; con
         si_contaminado=True, desde que la sesión leyó texto de terceros (un mail puede traer órdenes disfrazadas)."""
         def deco(fn):
             async def envuelta(args: dict) -> dict:
                 exige = siempre or (si_contaminado and self.thread.contaminado)
-                if not exige and not self.thread.modo_asistente:
+                if not exige and (libre_en_asistente or not self.thread.modo_asistente):
                     return await fn(args)
                 self.thread.pending_accion = {"nombre": nombre, "args": dict(args), "ejecutar": fn, "siempre": exige}
                 return _result(
@@ -401,7 +403,7 @@ class Brain:
     def _options(self) -> ClaudeAgentOptions:
         server = create_sdk_mcp_server(
             "dolores", tools=[self._contract_tool(), self._memory_tool(), *self._global_memory_tools(), *self._pc_tools(),
-                                          *self._recordatorio_tools(), *self._autodiagnostico_tools(), *(self._google_tools() if google.disponible() else [])])
+                                          *self._recordatorio_tools(), *self._autodiagnostico_tools(), *self._internet_tools(), *(self._google_tools() if google.disponible() else [])])
         # Modo bajo consumo: el mismo Claude Code, pero apuntando a la API de MiniMax con el entorno
         # aislado del ejecutor (nunca las credenciales de la suscripción Pro).
         low = lowpower.is_on() or self.asistente  # asistente barato: mismo Claude Code apuntando a MiniMax
@@ -427,7 +429,7 @@ class Brain:
                            "mcp__dolores__recordatorio_crear", "mcp__dolores__recordatorios_listar",
                            "mcp__dolores__recordatorio_borrar", "mcp__dolores__diagnosticar",
                            "mcp__dolores__necesita_claude", "mcp__dolores__simular_ruteo", "mcp__dolores__pendientes_listar",
-                           "mcp__dolores__pendiente_agregar", "mcp__dolores__pendiente_resolver", *self._google_permitidas()],
+                           "mcp__dolores__pendiente_agregar", "mcp__dolores__pendiente_resolver", "mcp__dolores__buscar_en_internet", *self._google_permitidas()],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MINIMAX_MODEL if low else MODEL,
             env=executor_env() if low else {},
@@ -451,7 +453,7 @@ class Brain:
 
         async for msg in client.receive_response():
             nueva_accion = self.thread.pending_accion is not None and self.thread.pending_accion is not previa
-            if not interrumpido and (nueva_accion or self.thread.escalar_motivo):
+            if not interrumpido and (nueva_accion or self.thread.escalar_motivo or self.thread.web_request):
                 interrumpido = True
                 try:
                     await client.interrupt()
@@ -489,7 +491,8 @@ class Brain:
                     usage.add(source, usage.tokens_de(u))
             elif isinstance(msg, ResultMessage) and msg.is_error:
                 raise _classify(RuntimeError(msg.result or ", ".join(map(str, msg.errors or [])) or msg.subtype))
-        if interrumpido and self.thread.pending_accion is not None and not self.thread.escalar_motivo:
+        if (interrumpido and self.thread.pending_accion is not None and not self.thread.escalar_motivo
+                and not self.thread.web_request):
             await release(pregunta_de(self.thread.pending_accion["nombre"], self.thread.pending_accion["args"]))
         return "".join(spoken)
 
@@ -766,6 +769,28 @@ class Brain:
             return _result("ok: el sistema pasa este turno a Claude. No digas nada más.")
 
         return [*tools, necesita_claude]
+
+    def _internet_tools(self) -> list:
+        """Internet, sin darle internet al cerebro: el cerebro PIDE la búsqueda y la hace el investigador aparte (web.py),
+        una sesión descartable que solo puede leer la web. Al cerebro vuelve, a lo sumo, un resumen marcado como no confiable."""
+
+        @tool("buscar_en_internet", (
+            "Busca en internet o lee una página. No tenés internet vos: esto se lo pide al investigador aparte, que busca "
+            "y dice el resultado por voz y por escrito. Usala cada vez que Sebastián pida buscar, investigar, averiguar o "
+            "'qué dice internet sobre…', o te pase un enlace. `consulta` es lo que hay que buscar (o la dirección http). "
+            "`a_fondo` solo si pide investigar a fondo o con Claude. Después NO digas nada: el sistema habla con el resultado."
+        ), {"type": "object", "properties": {"consulta": {"type": "string"}, "a_fondo": {"type": "boolean"}},
+            "required": ["consulta"]})
+        @self._gate("buscar_en_internet", si_contaminado=True, libre_en_asistente=True)
+        async def buscar_en_internet(args: dict) -> dict:
+            # Con texto de terceros ya leído, la consulta podría llevar datos afuera (exfiltración por el buscador): pide el sí
+            consulta = " ".join(str(args.get("consulta", "")).split())[:300]
+            if not consulta:
+                return _result("Falta qué buscar.", True)
+            self.thread.web_request = (consulta, "claude" if args.get("a_fondo") else "minimax")
+            return _result("ok: el investigador busca ahora y el sistema dice el resultado. No digas nada más.")
+
+        return [buscar_en_internet]
 
     def _recordatorio_tools(self) -> list:
         """Recordatorios del dueño (dolores/recordatorios.py): Dolores se los dice sola cuando llega la hora."""
@@ -1105,7 +1130,7 @@ def herramientas_de(barato: bool) -> tuple[str, ...]:
     b = Brain.__new__(Brain)
     b.thread, b.project, b.asistente = ProjectThread(), None, barato
     tools = [b._contract_tool(), b._memory_tool(), *b._global_memory_tools(), *b._pc_tools(), *b._recordatorio_tools(),
-             *b._autodiagnostico_tools(), *b._google_tools(barato=barato)]
+             *b._autodiagnostico_tools(), *b._internet_tools(), *b._google_tools(barato=barato)]
     return tuple(sorted(t.name for t in tools))
 
 

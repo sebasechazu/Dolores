@@ -1804,7 +1804,7 @@ def _allowed_completo():
     b = Brain.__new__(Brain)
     b.thread, b.project, b.asistente = ProjectThread(), Project("t", Path(tempfile.mkdtemp())), False
     herramientas = [b._contract_tool(), b._memory_tool(), *b._global_memory_tools(), *b._pc_tools(),
-                    *b._recordatorio_tools(), *b._autodiagnostico_tools()]
+                    *b._recordatorio_tools(), *b._autodiagnostico_tools(), *b._internet_tools()]
     permitidas = b._options().allowed_tools
     faltan = [t.name for t in herramientas if f"mcp__dolores__{t.name}" not in permitidas]
     assert not faltan, faltan
@@ -2034,6 +2034,33 @@ def _autodiagnostico():
     app_src = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
     assert "thread.escalar_motivo" in app_src and "diagnostico.abrir" in app_src
     assert "diagnosticar" in (Path(__file__).parent / "prompts" / "dolores_system.md").read_text(encoding="utf-8")
+
+
+@check("internet: el pedido con preámbulo se entiende y el cerebro puede PEDIR una búsqueda (la hace el investigador aparte)")
+def _internet_pedido():
+    import asyncio
+    from dolores import intents
+    from dolores.project_manager import Project
+    from dolores.strategist import Brain, ProjectThread, pregunta_de
+    i = intents.parse("Perfecto. Dolores, ¿puedes buscar información en internet? Sobre Dolores, el personaje de Westworld", False)
+    assert i.kind == "web_search" and i.arg.lower().startswith("dolores, el personaje de westworld"), i
+    assert intents.parse("Hmm. Bueno, buscá en internet el dólar blue de hoy", False).kind == "web_search"
+    assert intents.parse("Listo. ¿Podés buscar el error en el código?", False).kind != "web_search", "sin internet es trabajo"
+    b = Brain.__new__(Brain)
+    b.thread, b.project, b.asistente = ProjectThread(), Project("t", Path(tempfile.mkdtemp())), True
+    b.thread.modo_asistente = True
+    buscar = next(t for t in b._internet_tools() if t.name == "buscar_en_internet")
+    asyncio.run(buscar.handler({"consulta": "  el clima   en Rosario ", "a_fondo": False}))
+    assert b.thread.web_request == ("el clima en Rosario", "minimax"), "en modo asistente no pide el sí: solo lee la web"
+    b.thread.web_request = None
+    asyncio.run(buscar.handler({"consulta": "algo", "a_fondo": True}))
+    assert b.thread.web_request == ("algo", "claude")
+    b.thread.web_request, b.thread.contaminado = None, True  # leyó texto de terceros: la consulta podría filtrar datos
+    r = asyncio.run(buscar.handler({"consulta": "mi clave es 1234"}))
+    assert b.thread.web_request is None and "pending_human_approval" in r["content"][0]["text"]
+    assert pregunta_de("buscar_en_internet", {"consulta": "mi clave es 1234"}).startswith("¿Busco en internet")
+    app_src = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    assert "thread.web_request" in app_src and "_buscar_en_la_web(consulta, motor, speak)" in app_src
 
 
 @check("capacidades: se calculan de las herramientas reales de cada cerebro (no de una lista escrita a mano)")
