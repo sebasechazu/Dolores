@@ -70,6 +70,22 @@ else:  # cargado en un hilo: no tiene que frenar el arranque
 
 # ------------------------------------------------------------------ estado de sesión
 
+# Modo de la conversación: arranca en asistente cada vez que se inicia el programa y, si el dueño pasa a desarrollador,
+# se mantiene (aunque recargue la página) hasta el próximo reinicio. Vive en el proceso, no en la sesión de Chainlit.
+_PROCESO = {"asistente": True}
+
+
+def _set_modo(st: dict, asistente: bool) -> None:
+    st["modo_charla"] = asistente
+    _PROCESO["asistente"] = asistente
+
+
+def _modo_nombre() -> str:
+    st = _state() or {}
+    if "debug_de" in st:
+        return "debug"
+    return "asistente" if st.get("modo_charla") else "desarrollador"
+
 
 def _state() -> dict:
     return cl.user_session.get("state")
@@ -92,11 +108,12 @@ def _historial_charla() -> deque:
     return st["charla"]
 
 
-def _activate(project: Project) -> None:
+def _activate(project: Project, recordar: bool = True) -> None:
     st = _state()
     previous = st["project"]
     st["project"] = project
-    save_last_project(project.project_id)  # tras un reinicio o F5 vuelve al mismo proyecto
+    if recordar:  # el modo asistente y el debug usan a dolores de base sin pisar el proyecto del dueño
+        save_last_project(project.project_id)  # tras un reinicio o F5 vuelve al mismo proyecto
     if previous and previous.project_id != project.project_id:
         st["switched_from"] = previous.project_id
     if not os.getenv("DOLORES_NO_WARMUP"):
@@ -106,7 +123,10 @@ def _activate(project: Project) -> None:
 # ------------------------------------------------------------------ voz de salida y estado del orbe
 
 def _agente_cerebro() -> str:
-    """Quién piensa cuando trabaja el cerebro: Claude, o MiniMax si está el modo bajo consumo."""
+    """Quién piensa cuando trabaja el cerebro: Claude, o MiniMax en bajo consumo o en modo asistente."""
+    st = _state() or {}
+    if st.get("modo_charla") and not st.get("claude_forzado"):
+        return "minimax"
     return "minimax" if lowpower.is_on() else "claude"
 
 
@@ -135,7 +155,7 @@ async def ui_state(state: str, caption: str | None = None, who: str = "dolores",
     quien = st.get("agente", "") if state in ("thinking", "searching", "executing", "speaking") else ""
     await cl.send_window_message({"dolores": state, "caption": caption, "who": who, "ms": ms, "agent": quien,
                                   "project": project.project_id if project else "sin proyecto",
-                                  "usage": usage.snapshot(), "lowpower": lowpower.is_on()})
+                                  "usage": usage.snapshot(), "lowpower": lowpower.is_on(), "modo": _modo_nombre()})
 
 
 async def _send_pcm(pcm: bytes, track: str) -> None:
@@ -232,6 +252,7 @@ async def _restart() -> None:
 
 
 async def _switch_to(new: Project, speak: bool) -> None:
+    _state().pop("debug_de", None)  # elegir un proyecto a mano cierra el debug
     _activate(new)
     pending = _thread(new).pending_contract
     extra = f" Hay un contrato pendiente de aprobación: {pending['contract_id']}." if pending else ""
@@ -628,6 +649,31 @@ async def handle(text: str, speak: bool) -> None:
             await say(f"Deshice: {undone[:80]}. Me reinicio para aplicarlo.", speak)
             return await _restart()  # sin pedir confirmación: solo avisa y reinicia
 
+        if intent.kind == "debug_on":
+            st = _state()
+            if "debug_de" in st:
+                return await say("Ya estoy en modo debug.", speak)
+            origen = st.get("previo_asist") if (project and project.project_id == "dolores") else (
+                project.project_id if project else None)
+            st["debug_de"] = origen or ""
+            st.pop("previo_asist", None)
+            _set_modo(st, False)  # el debug es desarrollador: Claude planifica y MiniMax edita
+            _activate(registry.resolve("dolores"), recordar=False)
+            await ui_state(st.get("orb") or "idle")
+            vuelta = f" Decí reanudá las funciones motoras para volver a {origen}." if origen else ""
+            return await say(f"Modo debug. Funciones motoras detenidas: actúo sobre mí misma.{vuelta}", speak)
+
+        if intent.kind == "debug_off":
+            st = _state()
+            if "debug_de" not in st:
+                return await say("No estoy en modo debug.", speak)
+            origen = st.pop("debug_de")
+            if origen:
+                _activate(registry.resolve(origen))
+            await ui_state(st.get("orb") or "idle")
+            return await say(f"Funciones motoras reanudadas. Seguimos en {origen}." if origen
+                             else "Funciones motoras reanudadas.", speak)
+
         if intent.kind in ("lowpower_on", "lowpower_off"):
             on = lowpower.set(intent.kind == "lowpower_on")
             await discard_sessions(_state()["threads"])  # el próximo turno ya abre sesión con el modo nuevo
@@ -640,20 +686,31 @@ async def handle(text: str, speak: bool) -> None:
         if intent.kind == "chat" and (cambio := charla.es_charla_explicito(text)):
             st = _state()
             if cambio == "on":
-                st["modo_charla"] = True
-                if not project or project.project_id != "dolores":
-                    _activate(registry.resolve("dolores"))
+                _set_modo(st, True)
+                if not project or project.project_id != "dolores":  # dolores es la base del asistente; el proyecto se recuerda
+                    st["previo_asist"] = project.project_id if project else None
+                    _activate(registry.resolve("dolores"), recordar=False)
                     project = _active()
                     thread = _thread(project)
+                await ui_state(st.get("orb") or "idle")
                 if charla.es_solo_orden(text):
-                    return await say("Modo asistente. Estamos en el proyecto dolores. Contame lo que quieras.", speak)
+                    return await say("Modo asistente. Contame lo que quieras.", speak)
             elif st.get("modo_charla"):
-                st["modo_charla"] = False
+                _set_modo(st, False)
                 _segundo_plano(_aprender_ahora())  # lo que quedó sin repasar se guarda al cerrar
+                if (previo := st.pop("previo_asist", None)) and project and project.project_id == "dolores":
+                    try:
+                        _activate(registry.resolve(previo))  # vuelve al proyecto en el que estaba
+                        project = _active()
+                        thread = _thread(project)
+                    except ProjectError:
+                        pass
+                await ui_state(st.get("orb") or "idle")
                 if charla.es_solo_orden(text):
-                    return await say("Volvemos al trabajo.", speak)
+                    return await say(f"Modo desarrollador. Proyecto {project.project_id}." if project
+                                     else "Modo desarrollador.", speak)
             else:
-                st["modo_charla"] = False
+                _set_modo(st, False)
 
         if project:  # modo asistente: el cerebro no hace nada en la PC sin el "sí" del dueño
             thread.modo_asistente = bool(_state().get("modo_charla"))
@@ -698,6 +755,7 @@ async def handle(text: str, speak: bool) -> None:
 
         # Modo asistente: piensa MiniMax (barato); Claude solo si lo pide ("con Claude") o si MiniMax falla.
         barato = bool(thread.modo_asistente and not charla.pide_claude(text))
+        _state()["claude_forzado"] = bool(thread.modo_asistente and not barato)
         agente = "minimax" if (barato or lowpower.is_on()) else "claude"
         await ui_state("thinking", agent=agente)  # piensa el cerebro: violeta, o azul con MiniMax
         reply = cl.Message(content="", author=_autor(agente))
@@ -728,6 +786,7 @@ async def handle(text: str, speak: bool) -> None:
                 if not barato:
                     raise
                 print(f"[asistente] MiniMax falló ({type(e0).__name__}: {e0}); sigue Claude", flush=True)
+                _state()["claude_forzado"] = True
                 await ui_state("thinking", agent="claude")
                 dicho = await pedir(brain_for(project, thread, asistente=False))
             if intent.kind not in ("approve", "reject"):
@@ -766,7 +825,7 @@ async def start() -> None:
     cl.user_session.set("state", {
         "project": None, "threads": {}, "lock": asyncio.Lock(),
         "detector": detector, "clock": voice.VoiceClock(), "greeted": False, "orb": "idle",
-        "sesion_viva": True,
+        "sesion_viva": True, "modo_charla": _PROCESO["asistente"],
         "turn": TurnAssembler(voice.transcribe_pcm, lambda: detector.in_speech, _on_partial, _on_turn),
     })
     _buscar_repos()  # en cada inicio de sesión: la lista de proyectos se arma sola
@@ -786,11 +845,14 @@ async def start() -> None:
         pass
     if project:
         _activate(project)
+    if _PROCESO["asistente"] and project and project.project_id != "dolores":
+        _state()["previo_asist"] = project.project_id  # al pasar a desarrollador vuelve a este proyecto
+        _activate(registry.resolve("dolores"), recordar=False)
     if _leer_reinicio():  # volvió de un reinicio pedido: avisar y preguntar cómo seguir
-        aviso = (f"Ya me reinicié. Seguimos en {project.project_id}. ¿Por dónde continuamos?" if project
+        aviso = (f"Ya me reinicié. Modo {_modo_nombre()}. ¿Por dónde continuamos?" if project
                  else "Ya me reinicié. ¿Qué proyecto abrimos?")
     else:
-        aviso = (f"Hola, Sebastián. Estoy lista. Proyecto activo: {project.project_id}." if project
+        aviso = (f"Hola, Sebastián. Estoy lista en modo {_modo_nombre()}." if project
                  else "Hola, Sebastián. ¿Qué proyecto abrimos?")
     # El saludo sale apenas arranca la sesión, sin esperar a que el usuario abra el micrófono:
     # _preparar_y_saludar() espera la precarga del modelo de voz y habla. Ver esa función.

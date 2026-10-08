@@ -1338,3 +1338,13 @@ def _asistente_sin_turnos():
     b.thread.pending_accion = {"nombre": "pc_abrir", "args": {}, "ejecutar": ejecutar}
     asyncio.run(b.approve_pending(False, ui))
     assert len(hechos) == 1 and dichos[-1] == "Cancelado."
+
+
+@check("modo debug: 'detené las funciones motoras' apunta a Dolores y 'reanudá' vuelve")
+def _debug_intents():
+    from dolores import intents
+    for dicho in ("Detén funciones motoras", "detené las funciones motoras", "modo debug"):
+        assert intents.parse(dicho, False).kind == "debug_on", dicho
+    for dicho in ("Reanudá las funciones motoras", "salí del modo debug"):
+        assert intents.parse(dicho, False).kind == "debug_off", dicho
+    assert intents.parse("reiniciate", False).kind == "restart"

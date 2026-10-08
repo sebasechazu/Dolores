@@ -191,7 +191,7 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
 }
 #dolores-stage[data-lowpower="1"]  { --ph: 205; --ps: 78%; --pl: 50%; }  /* bajo consumo: MiniMax piensa siempre */
 #dolores-stage[data-agent="claude"]   { --ph: 265; --ps: 60%; --pl: 64%; }  /* violeta: Claude (cerebro) */
-#dolores-stage[data-agent="minimax"]  { --ph: 205; --ps: 78%; --pl: 50%; }  /* azul: MiniMax (charla o bajo consumo) */
+#dolores-stage[data-agent="minimax"]  { --ph: 205; --ps: 78%; --pl: 50%; }  /* azul: MiniMax (modo asistente o bajo consumo) */
 #dolores-stage[data-agent="executor"] { --ph: 150; --ps: 52%; --pl: 44%; }  /* verde: MiniMax editando un contrato */
 @media (prefers-reduced-motion: reduce) {
   #dolores-stage { transition: opacity .35s cubic-bezier(.4, 0, .2, 1); }  /* sin movimiento: el color cambia de una */

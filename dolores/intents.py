@@ -102,6 +102,18 @@ _LOWPOWER_OFF = re.compile(
     r"|(?:us[aá]|usa|usar|usemos)\s+(?:a\s+)?claude(?=\s*$)"  # solo si es la frase entera: no "usá Claude para X"
     r"|(?:desactiv[aá]|desactiva|desactivar|desactives|quitale|quitar|sac[aá]|saca|sacar|salis|"
     r"sal[ií]|sali|salir)\s+(?:de[l]?\s+|el\s+|la\s+|los\s+)?(?:modo\s+)?(?:de\s+)?bajo\s+consumo)\b", re.I)
+# Modo debug: desde cualquier proyecto, "detené las funciones motoras" apunta a Dolores misma (para automejorarse)
+# sin perder el proyecto de origen; "reanudá las funciones motoras" vuelve.
+_DEBUG_ON = re.compile(
+    r"^(?:/debug"
+    r"|(?:deten\w*|par[ae]\w*|paus[ae]\w*|fren[ae]\w*|suspend\w*)\s+(?:las\s+|mis\s+|tus\s+)?funciones\s+motoras"
+    r"|(?:activ\w*|entr\w*|pon\w*)\s+(?:en\s+|el\s+|al\s+)?(?:modo\s+)?(?:debug|depuracion)"
+    r"|modo\s+(?:debug|depuracion))\b", re.I)
+_DEBUG_OFF = re.compile(
+    r"^(?:/nodebug"
+    r"|(?:reanud\w*|retom\w*|reactiv\w*|activ\w*|inici\w*|volv\w*)\s+(?:las\s+|mis\s+|tus\s+)?funciones\s+motoras"
+    r"|(?:sal\w*|termin\w*|cerr\w*|desactiv\w*|apag\w*)\s+(?:de[l]?\s+|el\s+)?(?:modo\s+)?(?:debug|depuracion)"
+    r"|fin\s+(?:de[l]?\s+)?(?:modo\s+)?(?:debug|depuracion))\b", re.I)
 _LOWPOWER_ON = re.compile(
     r"^(?:/lowpower"
     r"|(?:modo\s+)?(?:de\s+)?bajo\s+consumo"
@@ -139,7 +151,7 @@ ENROLL_MAX_ANTES = 3
 @dataclass
 class Intent:
     # switch | switch_maybe (solo si el nombre es un proyecto registrado) | where | list
-    # | new_project | delete_project | reminder | reminders_list | reminders_clear | restart | undo | open_app | system | lowpower_on | lowpower_off | usage | web_search | live
+    # | new_project | delete_project | reminder | reminders_list | reminders_clear | restart | undo | open_app | system | lowpower_on | lowpower_off | debug_on | debug_off | usage | web_search | live
     # | approve | reject | enroll_voice | chat
     kind: str
     arg: str = ""
@@ -319,6 +331,10 @@ def parse(text: str, pending_approval: bool) -> Intent:
             return Intent("approve")
         if _NO.match(t):
             return Intent("reject")
+    if _DEBUG_OFF.match(t):
+        return Intent("debug_off")
+    if _DEBUG_ON.match(t):
+        return Intent("debug_on")
     if (m := _ENROLL.search(t)) and len(t[:m.start()].split()) <= ENROLL_MAX_ANTES and not re.match(r"no\b", t, re.I):
         return Intent("enroll_voice")  # lo que sigue al comando puede ser largo: es la muestra de la voz
     if m := _RECORDATORIOS_BORRAR.match(t):

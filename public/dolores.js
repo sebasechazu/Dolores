@@ -20,6 +20,7 @@
   let state = "loading";      // hasta que el servidor avisa que cargó (/dolores-ready): orbe girando, sin ofrecer hablar
   let lowpower = false;        // MiniMax piensa en vez de Claude: el orbe se ve azul
   let agent = "";              // quién piensa ahora: "claude" | "minimax" | "executor" | "" (el CSS lo traduce a color)
+  let projectName = "", modoName = "";  // la etiqueta del orbe: "proyecto · modo"
   let active = false;          // conversación de voz abierta
   let speakingUntil = 0;
   let afterSpeech = null;      // estado a mostrar cuando termine el audio
@@ -229,9 +230,11 @@
       try { sessionStorage.setItem("dolores-lowpower", lowpower ? "1" : "0"); } catch (_) {}
       render();
     }
-    if (msg.project !== undefined) {
+    if (msg.project !== undefined || msg.modo !== undefined) {
+      if (msg.project !== undefined) projectName = msg.project || "";
+      if (msg.modo !== undefined) modoName = msg.modo || "";
       const p = document.querySelector("#dolores-stage .project");
-      if (p) p.textContent = msg.project || "";
+      if (p) p.textContent = projectName + (modoName ? ` · ${modoName}` : "");
     }
 
     if (next === "speaking") {
