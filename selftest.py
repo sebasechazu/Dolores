@@ -2276,6 +2276,13 @@ def _editarse_solo_en_debug():
     assert deshacer.index("SOLO_DEBUG_EDITAR") < deshacer.index("selfmod.undo_last")
 
 
+@check("arranque: la voz y la verificación de hablante se precargan a la vez (el reinicio tardaba casi un minuto)")
+def _precarga_paralela():
+    fuente = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    f = fuente[fuente.index("def _warmup"):fuente.index("if os.getenv(\"DOLORES_NO_WARMUP\")")]
+    assert "threading.Thread" in f and "voice.warmup" in f and "voice_id.warmup" in f and f.count(".join()") == 1
+
+
 if __name__ == "__main__":
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)

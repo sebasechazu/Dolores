@@ -67,10 +67,17 @@ _LISTA = threading.Event()  # el reconocimiento de voz y la verificación de hab
 
 
 def _warmup() -> None:
-    voice.warmup()  # Whisper (respaldo de MiniMax) antes de la primera frase
-    voice_id.warmup()  # verificación de hablante: la primera llamada tarda ~25 s si no se precarga
+    """Carga a la vez el reconocimiento de voz (Whisper, respaldo de MiniMax) y la verificación de hablante (la primera
+    llamada tarda ~25 s si no se precarga). Uno atrás del otro sumaban cerca de un minuto después de cada reinicio."""
+    inicio = time.monotonic()
+    hilos = [threading.Thread(target=f, daemon=True, name=n) for n, f in (("warmup-whisper", voice.warmup),
+                                                                          ("warmup-voz-id", voice_id.warmup))]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
     _LISTA.set()
-    print("[voz] lista para escuchar", flush=True)
+    print(f"[voz] lista para escuchar ({time.monotonic() - inicio:.0f} s de precarga)", flush=True)
 
 
 if os.getenv("DOLORES_NO_WARMUP"):
