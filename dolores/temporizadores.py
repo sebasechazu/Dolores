@@ -30,6 +30,15 @@ def duracion(texto: str) -> int | None:
     return max(1, min(minutos, MAX_MINUTOS))
 
 
+# Los textos con los que se guardan sus avisos: cancelar borra solo estos, no un recordatorio tuyo que diga "Terminó el…"
+PREFIJOS_AVISO = ("Terminó el temporizador de", "Terminó el pomodoro:", "Terminó el descanso:")
+
+
+def cancelar() -> int:
+    """Borra los temporizadores y pomodoros pendientes. Devuelve cuántos."""
+    return sum(recordatorios.borrar(prefijo) for prefijo in PREFIJOS_AVISO)
+
+
 def _hablada(minutos: int) -> str:
     if minutos % 60 == 0:
         h = minutos // 60

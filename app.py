@@ -639,7 +639,7 @@ async def _intent_local(intent: "intents.Intent", speak: bool):
             return await say(temporizadores.crear(int(intent.arg), intent.extra), speak)
         if intent.kind == "pomodoro":
             return await say(temporizadores.pomodoro(), speak)
-        n = recordatorios.borrar("Terminó el")
+        n = temporizadores.cancelar()
         return await say(f"Cancelé {n}." if n else "No hay temporizadores activos.", speak)
 
     if intent.kind in ("note", "notes_read", "notes_search"):  # notas rápidas, locales y sin IA

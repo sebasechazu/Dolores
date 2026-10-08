@@ -1950,6 +1950,28 @@ def _decisiones():
     assert run_dolores.arranque_roto_por_codigo() is False, "el código sano no se considera roto"
 
 
+@check("cancelar temporizador: borra los suyos y no un recordatorio del dueño que diga 'Terminó el…'")
+def _cancelar_temporizador():
+    from datetime import datetime, timedelta
+    from dolores import recordatorios, temporizadores
+    for r in recordatorios.pendientes():
+        recordatorios.borrar(r["texto"])
+    temporizadores.crear(10, "la pasta")
+    temporizadores.pomodoro()
+    recordatorios.crear(datetime.now() + timedelta(days=1), "Terminó el contrato de alquiler: llamar")
+    assert temporizadores.cancelar() == 3
+    assert [r["texto"] for r in recordatorios.pendientes()] == ["Terminó el contrato de alquiler: llamar"]
+    recordatorios.borrar("contrato")
+
+
+@check("dependencias: hay lockfile con versiones exactas y el CI lo usa")
+def _lockfile():
+    raiz = Path(__file__).parent
+    lineas = [l for l in (raiz / "requirements.lock").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(lineas) > 50 and all("==" in l for l in lineas), [l for l in lineas if "==" not in l][:3]
+    assert "-c requirements.lock" in (raiz / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+
 if __name__ == "__main__":
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)
