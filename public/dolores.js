@@ -15,7 +15,7 @@
     restarting: "Reiniciando…",
     back: "Volví · tocá para seguir",
   };
-  const ORB_IMG = `<img src="/public/orbe.webp" alt="" draggable="false">`;
+  const ORB_CORE = `<div class="sphere"><span class="core"></span><span class="core2"></span><span class="glint"></span></div>`;  // esfera solo CSS
   // Anillos tipo giroscopio (como Rehoboam): su cantidad y estilo dicen el modo; el color sigue a quien piensa
   const RINGS = `<div class="rings" aria-hidden="true"><i></i><i></i><i></i><i></i></div>`;
 
@@ -97,7 +97,7 @@
     stage.dataset.state = state;
     stage.innerHTML = `
       <div class="project"></div>
-      <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" >${ORB_IMG}${RINGS}</button>
+      <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" >${ORB_CORE}${RINGS}</button>
       <div class="status" aria-live="polite"></div>
       <div class="captions" aria-live="polite">
         <div class="cap-user"></div>

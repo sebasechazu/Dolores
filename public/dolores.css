@@ -75,7 +75,6 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
   transition: opacity .4s cubic-bezier(.4, 0, .2, 1);
 }
 
-[data-state="idle"] #dolores-orb img { filter: grayscale(.6) brightness(.7); }
 [data-state="idle"] #dolores-orb::before { opacity: .18; }
 [data-state="connecting"] #dolores-orb { animation: breathe 1s ease-in-out infinite; }
 [data-state="listening"] #dolores-orb { animation: breathe 3.2s ease-in-out infinite; }
@@ -196,7 +195,6 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   #dolores-stage { transition: opacity .35s cubic-bezier(.4, 0, .2, 1); }  /* sin movimiento: el color cambia de una */
 }
-[data-lowpower="1"][data-state="idle"] #dolores-orb img { filter: grayscale(.25) brightness(.85); }
 
 /* ---------- medidores de uso local: discretos, arriba del pie; solo con el historial abierto ---------- */
 #dolores-meters {
@@ -209,30 +207,59 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
   color: hsl(var(--muted-foreground) / .55); font-variant-numeric: tabular-nums;
 }
 
-/* ---------- orbe = render de vidrio (public/orbe.webp) ----------
-   La imagen ya trae su propio volumen y brillo: se quita el vidrio CSS. El render es naranja (tono 18) y el tinte del
-   agente llega por --ph, así que hue-rotate lo lleva a violeta/azul/verde con la misma transición suave. */
+/* ---------- orbe: esfera de vidrio solo con CSS (sin imagen) ----------
+   Todo sale de --primary, así que el color del agente tiñe el cuerpo, el remolino y el brillo juntos y sin saltos. */
 #dolores-orb {
   background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
   border-radius: 50%; padding: 0;
 }
 #dolores-orb:focus-visible { box-shadow: 0 0 0 3px hsl(var(--ring)); }
-#dolores-orb img {
-  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none;
-  filter: hue-rotate(calc((var(--ph) - 378) * 1deg));
+#dolores-orb .sphere {
+  position: absolute; inset: 0; border-radius: 50%; overflow: hidden; pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 50%, transparent 56%, hsl(var(--primary) / .32) 100%),
+    radial-gradient(circle at 34% 26%, hsl(var(--primary) / .55), transparent 52%),
+    radial-gradient(circle at 72% 82%, hsl(var(--primary) / .30), transparent 58%),
+    hsl(var(--primary) / .08);
+  box-shadow:
+    inset 0 0 0 1px hsl(var(--primary) / .42),
+    inset 0 -18px 40px hsl(var(--primary) / .24),
+    inset 0 0 64px hsl(var(--primary) / .18),
+    0 0 72px hsl(var(--primary) / .22);
+  transition: filter .5s ease;
 }
-[data-state="speaking"] #dolores-orb { box-shadow: none; }
-[data-state="speaking"] #dolores-orb img { filter: hue-rotate(calc((var(--ph) - 378) * 1deg)) brightness(1.18) saturate(1.15); }
-[data-state="thinking"] #dolores-orb img, [data-state="executing"] #dolores-orb img {
-  animation: orb-swirl 6s linear infinite;
+/* dos remolinos difusos que giran en sentido contrario: la "materia" de adentro */
+#dolores-orb .core, #dolores-orb .core2 { position: absolute; border-radius: 50%; filter: blur(16px); }
+#dolores-orb .core {
+  inset: 8%;
+  background: conic-gradient(from 0deg, hsl(var(--primary) / 0) 0deg, hsl(var(--primary) / .7) 70deg,
+    hsl(var(--primary) / 0) 150deg, hsl(var(--primary) / .45) 230deg, hsl(var(--primary) / 0) 310deg);
+  animation: orb-swirl 20s linear infinite;
 }
-[data-state="executing"] #dolores-orb img { animation-duration: 2.4s; }
+#dolores-orb .core2 {
+  inset: 22%;
+  background: conic-gradient(from 90deg, hsl(var(--primary) / 0) 0deg, hsl(var(--primary) / .55) 90deg,
+    hsl(var(--primary) / 0) 200deg, hsl(var(--primary) / .35) 280deg, hsl(var(--primary) / 0) 360deg);
+  animation: orb-swirl 28s linear infinite reverse;
+}
+#dolores-orb .glint {  /* reflejo de vidrio arriba a la izquierda */
+  position: absolute; left: 16%; top: 8%; width: 44%; height: 26%; border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 40%, rgba(255, 255, 255, .34), rgba(255, 255, 255, 0) 70%);
+  transform: rotate(-24deg); filter: blur(3px);
+}
+[data-state="idle"] #dolores-orb .sphere { filter: grayscale(.5) brightness(.8); }
+[data-lowpower="1"][data-state="idle"] #dolores-orb .sphere { filter: grayscale(.2) brightness(.9); }
+[data-state="speaking"] #dolores-orb .sphere { filter: brightness(1.16) saturate(1.15); }
+[data-state="thinking"] #dolores-orb .core, [data-state="executing"] #dolores-orb .core { animation-duration: 6s; }
+[data-state="thinking"] #dolores-orb .core2, [data-state="executing"] #dolores-orb .core2 { animation-duration: 8s; }
+[data-state="executing"] #dolores-orb .core { animation-duration: 2.4s; }
+[data-state="executing"] #dolores-orb .core2 { animation-duration: 3.2s; }
 @keyframes orb-swirl { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { #dolores-orb img { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { #dolores-orb .core, #dolores-orb .core2 { animation: none !important; } }
 
 /* ---------- cargando: el orbe está despierto pero Dolores todavía no (modelos de voz) ---------- */
 [data-state="loading"] #dolores-orb, [data-state="preparing"] #dolores-orb { animation: breathe 2.4s ease-in-out infinite; cursor: progress; }
-[data-state="loading"] #dolores-orb img, [data-state="preparing"] #dolores-orb img { animation: orb-swirl 9s linear infinite; }
+[data-state="loading"] #dolores-orb .core, [data-state="preparing"] #dolores-orb .core { animation-duration: 9s; }
 [data-state="loading"] #dolores-orb::before, [data-state="preparing"] #dolores-orb::before { animation: breathe 2.4s ease-in-out infinite; opacity: .7; }
 [data-state="loading"] .status, [data-state="preparing"] .status { color: hsl(var(--primary) / .9); }
 #dolores-stage[data-state="loading"] .status, #dolores-stage[data-state="preparing"] .status { display: block !important; }
@@ -272,5 +299,9 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
 @media (prefers-reduced-motion: reduce) { #dolores-orb .rings i { animation: none !important; } }
 
 /* el reposo atenúa solo la imagen del orbe (después de su regla de tinte, que si no la pisa): los aros del modo siguen a la vista */
-[data-state="idle"] #dolores-orb img { filter: hue-rotate(calc((var(--ph) - 378) * 1deg)) grayscale(.6) brightness(.7); }
-[data-lowpower="1"][data-state="idle"] #dolores-orb img { filter: hue-rotate(calc((var(--ph) - 378) * 1deg)) grayscale(.25) brightness(.85); }
+
+/* el arco de "pensando": un hilo fino en el borde (la máscara anterior dejaba un semicírculo grueso sobre la esfera) */
+#dolores-orb::after {
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+}
