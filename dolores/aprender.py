@@ -71,8 +71,7 @@ def guardar(hechos: list[tuple[str, str]], nombres_de_proyectos: list[str]) -> i
             if clave == "corregir":
                 viejo, _, nuevo = texto.partition("|")
                 viejo, nuevo = viejo.strip(), nuevo.strip()
-                if len(viejo) >= 4 and nuevo and 1 <= global_memory.contar(viejo) <= 2:  # nunca un borrado masivo
-                    global_memory.forget(viejo)
+                if nuevo and global_memory.forget_parecidos(viejo):  # nunca un borrado masivo: ver forget_parecidos
                     nuevos += global_memory.remember("dueño", nuevo, nombres_de_proyectos) == "guardado"
             elif clave in ("dueño", "preferencias", "motivo", "gente", "metas"):
                 nuevos += global_memory.remember("dueño" if clave == "motivo" else clave, texto,

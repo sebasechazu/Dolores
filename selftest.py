@@ -1276,11 +1276,6 @@ def _commit():
     assert "push" not in Path(quick.__file__).read_text(encoding="utf-8").split("def commit", 1)[1].split("async def", 1)[0].replace("Nunca hace push", "")
 
 
-if __name__ == "__main__":
-    print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
-    sys.exit(1 if FAILURES else 0)
-
-
 @check("modo asistente: toda acción de la PC queda pendiente hasta el sí del dueño")
 def _asistente_confirma():
     import asyncio
@@ -1404,3 +1399,8 @@ def _memoria_dueno():
             assert gm.contar("helado") == 30
         finally:
             gm.PATH = original
+
+
+if __name__ == "__main__":
+    print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
+    sys.exit(1 if FAILURES else 0)

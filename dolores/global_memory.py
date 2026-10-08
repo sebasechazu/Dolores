@@ -182,3 +182,20 @@ def relevante(consulta: str, tope: int = 2000) -> str:
 def _invertir(fecha: str) -> tuple:
     """Para ordenar fechas de más nueva a más vieja con sort ascendente."""
     return tuple(-ord(c) for c in fecha)
+
+
+def forget_parecidos(fragment: str, maximo: int = 2) -> int:
+    """Borra el recuerdo que contiene TODAS las palabras del fragmento (aunque no seguidas): la voz y el modelo no
+    citan exacto. Si coincide con más de `maximo` no toca nada: nunca un borrado masivo. Devuelve cuántos borró."""
+    palabras = set(_norm(fragment).split())
+    if len(palabras) < 2:
+        return 0
+    with _lock:
+        data = _load()
+        halladas = [(k, i) for k, items in data.items() for i in items if palabras <= set(_norm(i).split())]
+        if not 1 <= len(halladas) <= maximo:
+            return 0
+        for k, i in halladas:
+            data[k].remove(i)
+        _save(data)
+    return len(halladas)
