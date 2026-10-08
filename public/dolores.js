@@ -5,7 +5,7 @@
     loading: "Cargando…",
     idle: "Tocá para hablar",
     connecting: "Conectando…",
-    preparing: "Preparando…",
+    preparing: "",
     listening: "Te escucho",
     thinking: "Pensando…",
     searching: "Buscando en internet…",
