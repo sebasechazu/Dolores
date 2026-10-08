@@ -115,8 +115,8 @@ _DEBUG_OFF = re.compile(
     r"|(?:sal\w*|termin\w*|cerr\w*|desactiv\w*|apag\w*)\s+(?:de[l]?\s+|el\s+)?(?:modo\s+)?(?:debug|depuracion)"
     r"|fin\s+(?:de[l]?\s+)?(?:modo\s+)?(?:debug|depuracion))\b", re.I)
 # La voz oye "detén" como "de tienen" o "de tem": lo que identifica la orden es "funciones motoras" en una frase corta.
-_FUNC_MOTORAS = re.compile(r"funciones?\s+motor\w*", re.I)
-_DEBUG_VUELTA = re.compile(r"(?:reanud|retom|reactiv|activ|inici|volv|encend|prend)\w*", re.I)
+_FUNC_MOTORAS = re.compile(r"\bfunciones?\s+motor\w*\b", re.I)
+_DEBUG_VUELTA = re.compile(r"\b(?:reanud|retom|reactiv|activ|inici|volv|encend|prend)\w*", re.I)
 _LOWPOWER_ON = re.compile(
     r"^(?:/lowpower"
     r"|(?:modo\s+)?(?:de\s+)?bajo\s+consumo"
@@ -291,9 +291,9 @@ def _vivo(t: str, text: str) -> tuple[str, str] | None:
 
 def _app_de(texto: str) -> str:
     """Lo que se pidió abrir resuelto (dolores/launcher.py: app, menú Inicio, carpeta o sitio); '' si no existe."""
-    if re.search(r"proyecto", texto, re.I):
+    if re.search(r"\bproyecto\b", texto, re.I):
         return ""  # "abrí el proyecto FTN Tasks" es cambiar de proyecto, no abrir un programa
-    pedido = re.split(r"[.,;:!?¿¡]|\s+(?:por\s+favor|porfa|dale|ahora|ya)", texto.strip(), maxsplit=1, flags=re.I)[0]
+    pedido = re.split(r"[.,;:!?¿¡]|\s+(?:por\s+favor|porfa|dale|ahora|ya)\b", texto.strip(), maxsplit=1, flags=re.I)[0]
     return launcher.resolver(pedido) if pedido.strip() else ""
 
 
