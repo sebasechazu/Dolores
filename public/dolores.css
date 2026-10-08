@@ -333,3 +333,7 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
 #dolores-stage.modo-flash::after { animation: modo-flash 1.3s ease-out; }
 @keyframes modo-flash { 0% { opacity: 0; transform: scale(.7); } 25% { opacity: 1; } 100% { opacity: 0; transform: scale(1.25); } }
 @media (prefers-reduced-motion: reduce) { #dolores-stage.modo-flash::after { animation: none; } }
+
+/* ---------- modo desarrollador: dorado en reposo (el asistente queda en el naranja de Dolores) ----------
+   Solo sin agente pensando y sin bajo consumo: cuando piensa Claude, MiniMax o el ejecutor, manda el color del agente. */
+#dolores-stage[data-modo="desarrollador"][data-agent=""][data-lowpower="0"] { --ph: 404; --ps: 86%; --pl: 54%; }
