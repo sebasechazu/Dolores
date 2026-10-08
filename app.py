@@ -518,6 +518,9 @@ async def _vigia_recordatorios() -> None:
     st = _state()
     await asyncio.sleep(5)
     while True:
+        if not st.get("saludo_hecho"):  # primero la bienvenida: los avisos no se le adelantan mientras carga la voz
+            await asyncio.sleep(1)
+            continue
         try:
             if st.get("orb") not in ("thinking", "searching", "executing", "speaking"):
                 for d in recordatorios.reclamar_vencidos():
@@ -1037,17 +1040,25 @@ async def _preparar_y_saludar(st: dict) -> None:
     # El pop del aviso es la única vez: si on_audio_start llama también, no vuelve a hablar.
     if aviso := st.pop("aviso", None):  # primera vez en esta sesión: bienvenida o aviso de regreso, hablados
         print("[voz] bienvenida hablada", flush=True)
-        await say(aviso)
-        if google.disponible() and os.getenv("DOLORES_GOOGLE_RESUMEN", "1") != "0":  # la agenda de hoy, una vez por día
-            try:
-                if resumen := await asyncio.wait_for(asyncio.to_thread(google.resumen_del_dia), timeout=10):
-                    await say(resumen)
-            except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: el saludo ya salió
-                print(f"[google] resumen del día: {type(e).__name__}: {e}", flush=True)
+        try:
+            await _bienvenida(aviso)
+        finally:
+            st["saludo_hecho"] = True  # desde acá el vigía puede avisar mails, eventos y recordatorios
     elif st.get("mic") and _active():
         # Un sonido corto en vez de una frase: no tapa al usuario si empieza a hablar enseguida.
         # No cuenta para el half-duplex: dura menos que lo mínimo que el detector toma como voz.
         await _send_pcm(voice.chime_pcm(), "chime")
+
+
+async def _bienvenida(aviso: str) -> None:
+    """La bienvenida hablada y, una vez por día, el resumen de la agenda."""
+    await say(aviso)
+    if google.disponible() and os.getenv("DOLORES_GOOGLE_RESUMEN", "1") != "0":  # la agenda de hoy, una vez por día
+        try:
+            if resumen := await asyncio.wait_for(asyncio.to_thread(google.resumen_del_dia), timeout=10):
+                await say(resumen)
+        except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: el saludo ya salió
+            print(f"[google] resumen del día: {type(e).__name__}: {e}", flush=True)
 
 
 @cl.on_audio_chunk

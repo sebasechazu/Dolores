@@ -1972,6 +1972,14 @@ def _lockfile():
     assert "-c requirements.lock" in (raiz / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
 
+@check("el vigía no habla antes de la bienvenida (avisos de mails y eventos esperan al saludo)")
+def _vigia_espera_saludo():
+    fuente = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    vigia = fuente[fuente.index("async def _vigia_recordatorios"):fuente.index("async def _responder_charla")]
+    assert 'st.get("saludo_hecho")' in vigia and vigia.index('saludo_hecho') < vigia.index("reclamar_vencidos")
+    assert fuente.count('st["saludo_hecho"] = True') == 1
+
+
 if __name__ == "__main__":
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)
