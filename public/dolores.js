@@ -134,6 +134,7 @@
     if (!stage) return;
     stage.dataset.state = state;
     stage.dataset.lowpower = lowpower ? "1" : "0";  // public/dolores.css tiñe el orbe con esto
+    stage.dataset.debug = modoName === "debug" ? "1" : "0";  // modo debug: anillo punteado alrededor del orbe
     stage.dataset.agent = agent;                    // y con esto: violeta Claude, azul MiniMax, verde ejecutando
     // El color dice quién piensa, y el texto también ("Pensando… · Claude"): no depende de distinguir tonos.
     const quien = { claude: "Claude", minimax: "MiniMax" }[agent];
@@ -234,7 +235,8 @@
       if (msg.project !== undefined) projectName = msg.project || "";
       if (msg.modo !== undefined) modoName = msg.modo || "";
       const p = document.querySelector("#dolores-stage .project");
-      if (p) p.textContent = projectName + (modoName ? ` · ${modoName}` : "");
+      if (p) p.textContent = projectName;  // asistente y debug no llevan texto: el debug se ve en el orbe (data-debug)
+      render();
     }
 
     if (next === "speaking") {

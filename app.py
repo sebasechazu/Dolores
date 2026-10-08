@@ -154,7 +154,7 @@ async def ui_state(state: str, caption: str | None = None, who: str = "dolores",
         st["agente"] = agent
     quien = st.get("agente", "") if state in ("thinking", "searching", "executing", "speaking") else ""
     await cl.send_window_message({"dolores": state, "caption": caption, "who": who, "ms": ms, "agent": quien,
-                                  "project": "" if (st.get("modo_charla") and "debug_de" not in st) else (
+                                  "project": "" if (st.get("modo_charla") or "debug_de" in st) else (
                                       project.project_id if project else "sin proyecto"),
                                   "usage": usage.snapshot(), "lowpower": lowpower.is_on(), "modo": _modo_nombre()})
 

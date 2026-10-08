@@ -236,3 +236,9 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
 [data-state="loading"] #dolores-orb::before, [data-state="preparing"] #dolores-orb::before { animation: breathe 2.4s ease-in-out infinite; opacity: .7; }
 [data-state="loading"] .status, [data-state="preparing"] .status { color: hsl(var(--primary) / .9); }
 #dolores-stage[data-state="loading"] .status, #dolores-stage[data-state="preparing"] .status { display: block !important; }
+
+/* ---------- modo debug (actúa sobre sí misma): sin texto, un anillo punteado alrededor del orbe ---------- */
+#dolores-stage[data-debug="1"] #dolores-orb {
+  outline: 2px dashed hsl(var(--primary) / .75); outline-offset: 16px; border-radius: 50%;
+  transition: outline-color .9s ease-in-out;
+}
