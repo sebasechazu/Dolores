@@ -16,6 +16,8 @@
     back: "Volví · tocá para seguir",
   };
   const ORB_IMG = `<img src="/public/orbe.webp" alt="" draggable="false">`;
+  // Anillos tipo giroscopio (como Rehoboam): su cantidad y estilo dicen el modo; el color sigue a quien piensa
+  const RINGS = `<div class="rings" aria-hidden="true"><i></i><i></i><i></i><i></i></div>`;
 
   let state = "loading";      // hasta que el servidor avisa que cargó (/dolores-ready): orbe girando, sin ofrecer hablar
   let lowpower = false;        // MiniMax piensa en vez de Claude: el orbe se ve azul
@@ -95,7 +97,7 @@
     stage.dataset.state = state;
     stage.innerHTML = `
       <div class="project"></div>
-      <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" >${ORB_IMG}</button>
+      <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" >${ORB_IMG}${RINGS}</button>
       <div class="status" aria-live="polite"></div>
       <div class="captions" aria-live="polite">
         <div class="cap-user"></div>
@@ -134,7 +136,7 @@
     if (!stage) return;
     stage.dataset.state = state;
     stage.dataset.lowpower = lowpower ? "1" : "0";  // public/dolores.css tiñe el orbe con esto
-    stage.dataset.debug = modoName === "debug" ? "1" : "0";  // modo debug: anillo punteado alrededor del orbe
+    stage.dataset.modo = modoName || "asistente";  // los anillos del orbe (public/dolores.css)
     stage.dataset.agent = agent;                    // y con esto: violeta Claude, azul MiniMax, verde ejecutando
     // El color dice quién piensa, y el texto también ("Pensando… · Claude"): no depende de distinguir tonos.
     const quien = { claude: "Claude", minimax: "MiniMax" }[agent];
@@ -235,7 +237,7 @@
       if (msg.project !== undefined) projectName = msg.project || "";
       if (msg.modo !== undefined) modoName = msg.modo || "";
       const p = document.querySelector("#dolores-stage .project");
-      if (p) p.textContent = projectName;  // asistente y debug no llevan texto: el debug se ve en el orbe (data-debug)
+      if (p) p.textContent = projectName;  // asistente y debug no llevan texto: el modo se ve en los anillos del orbe
       render();
     }
 

@@ -237,8 +237,36 @@ body:not(.dolores-historial) #message-composer { display: none !important; }
 [data-state="loading"] .status, [data-state="preparing"] .status { color: hsl(var(--primary) / .9); }
 #dolores-stage[data-state="loading"] .status, #dolores-stage[data-state="preparing"] .status { display: block !important; }
 
-/* ---------- modo debug (actúa sobre sí misma): sin texto, un anillo punteado alrededor del orbe ---------- */
-#dolores-stage[data-debug="1"] #dolores-orb {
-  outline: 2px dashed hsl(var(--primary) / .75); outline-offset: 16px; border-radius: 50%;
-  transition: outline-color .9s ease-in-out;
+/* ---------- anillos de modo (estilo Rehoboam): giroscopio de aros segmentados alrededor del orbe ----------
+   Asistente: un aro fino y lento. Desarrollador: tres aros cruzados. Debug: cuatro, punteados y en sentido contrario.
+   Usan --primary, así que el color sigue a quien piensa. Sin texto. */
+#dolores-orb .rings {
+  position: absolute; inset: -12%; pointer-events: none; perspective: 1100px; transform-style: preserve-3d;
 }
+#dolores-orb .rings i {
+  position: absolute; inset: 0; border-radius: 50%; border: 2px solid hsl(var(--primary) / .7);
+  -webkit-mask: repeating-conic-gradient(#000 0 52deg, transparent 52deg 60deg);
+  mask: repeating-conic-gradient(#000 0 52deg, transparent 52deg 60deg);
+  filter: drop-shadow(0 0 5px hsl(var(--primary) / .55));
+  transition: border-color .6s ease-in-out, opacity .6s ease-in-out;
+}
+#dolores-orb .rings i:nth-child(1) { animation: ring-a 26s linear infinite; }
+#dolores-orb .rings i:nth-child(2) { inset: 5%; animation: ring-b 34s linear infinite reverse; }
+#dolores-orb .rings i:nth-child(3) { inset: -5%; animation: ring-c 42s linear infinite; }
+#dolores-orb .rings i:nth-child(4) { inset: -11%; animation: ring-d 18s linear infinite reverse; border-style: dashed; }
+/* por defecto (y en modo asistente): solo el primer aro, fino y tenue */
+#dolores-orb .rings i:nth-child(n+2) { display: none; }
+#dolores-orb .rings i:nth-child(1) { border-width: 1px; opacity: .75; }
+#dolores-stage[data-modo="desarrollador"] .rings i:nth-child(-n+3) { display: block; border-width: 2px; opacity: .85; }
+#dolores-stage[data-modo="debug"] .rings i { display: block; border-width: 2px; opacity: .95; border-style: dashed; }
+#dolores-stage[data-modo="debug"] .rings i:nth-child(1) { animation-duration: 9s; }
+#dolores-stage[data-modo="debug"] .rings i:nth-child(2) { animation-duration: 12s; }
+#dolores-stage[data-modo="debug"] .rings i:nth-child(3) { animation-duration: 15s; }
+/* con el orbe pensando o ejecutando los aros se encienden */
+[data-state="thinking"] #dolores-orb .rings i, [data-state="executing"] #dolores-orb .rings i,
+[data-state="searching"] #dolores-orb .rings i { border-color: hsl(var(--primary)); opacity: 1 !important; }
+@keyframes ring-a { from { transform: rotateX(72deg) rotateZ(0); } to { transform: rotateX(72deg) rotateZ(360deg); } }
+@keyframes ring-b { from { transform: rotateY(72deg) rotateZ(0); } to { transform: rotateY(72deg) rotateZ(360deg); } }
+@keyframes ring-c { from { transform: rotateX(38deg) rotateY(-38deg) rotateZ(0); } to { transform: rotateX(38deg) rotateY(-38deg) rotateZ(360deg); } }
+@keyframes ring-d { from { transform: rotateX(-24deg) rotateY(52deg) rotateZ(0); } to { transform: rotateX(-24deg) rotateY(52deg) rotateZ(360deg); } }
+@media (prefers-reduced-motion: reduce) { #dolores-orb .rings i { animation: none !important; } }

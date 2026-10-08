@@ -84,7 +84,7 @@ def _modo_nombre() -> str:
     st = _state() or {}
     if "debug_de" in st:
         return "debug"
-    return ""  # asistente y desarrollador no llevan etiqueta: el proyecto ya dice dónde está
+    return "asistente" if st.get("modo_charla") else "desarrollador"  # el orbe lo dibuja con anillos (sin texto)
 
 
 def _state() -> dict:
