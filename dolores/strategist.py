@@ -11,6 +11,7 @@ la API, definí DOLORES_USE_API_KEY=1 además de ANTHROPIC_API_KEY.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 import os
@@ -29,7 +30,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import archivos, diagnostico, global_memory, google, historial, launcher, lowpower, mapa, nuevo_proyecto, pc, quick, recordatorios, selfmod, semantica, usage
+from . import archivos, diagnostico, global_memory, pendientes, google, historial, launcher, lowpower, mapa, nuevo_proyecto, pc, quick, recordatorios, selfmod, semantica, usage
 from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
 from .project_manager import (Project, ProjectError, ProjectRegistry, append_error, mark_resolved, next_contract_seq,
                                read_agents_md, write_section)
@@ -425,7 +426,8 @@ class Brain:
                            "mcp__dolores__pc_cerrar_app", "mcp__dolores__pc_volumen", "mcp__dolores__pc_ejecutar",
                            "mcp__dolores__recordatorio_crear", "mcp__dolores__recordatorios_listar",
                            "mcp__dolores__recordatorio_borrar", "mcp__dolores__diagnosticar",
-                           "mcp__dolores__necesita_claude", *self._google_permitidas()],
+                           "mcp__dolores__necesita_claude", "mcp__dolores__simular_ruteo", "mcp__dolores__pendientes_listar",
+                           "mcp__dolores__pendiente_agregar", "mcp__dolores__pendiente_resolver", *self._google_permitidas()],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MINIMAX_MODEL if low else MODEL,
             env=executor_env() if low else {},
@@ -701,9 +703,56 @@ class Brain:
                 "sesion_con_texto_de_terceros": self.thread.contaminado,
             }
             n = args.get("turnos")
-            return _result(diagnostico.informe(n if isinstance(n, int) else 5, estado))
+            return _result(diagnostico.informe(n if isinstance(n, int) else 5, estado, capacidades_reales()))
 
-        tools = [diagnosticar]
+        @tool("simular_ruteo", (
+            "Sin ejecutar nada, dice a quién le tocaría una frase: si la resuelve un comando directo, la charla de MiniMax, el "
+            "cerebro barato o Claude, y por qué. Sirve para explicar por qué un pedido terminó donde terminó y para comprobar "
+            "un arreglo del ruteo. Probala también 'si venían hablando de mails'."
+        ), {"type": "object", "properties": {"frase": {"type": "string"}}, "required": ["frase"]})
+        async def simular_ruteo(args: dict) -> dict:
+            from . import intents, ruteo  # acá y no arriba: ruteo importa charla, que importa este módulo
+            frase = str(args.get("frase", "")).strip()
+            if not frase:
+                return _result("Falta la frase.", True)
+            intent = intents.parse(frase, pending_approval=bool(self.thread.pending_contract or self.thread.pending_accion))
+            if intent.kind not in ("chat", "chat_maybe", "switch_maybe", "approve", "reject", "pantalla"):
+                return _result(f"Es un comando directo ({intent.kind}): lo resuelve el código, sin Claude ni MiniMax.")
+            if quick.match(frase):
+                return _result("Es un comando rápido (git, tests, build): lo resuelve el código, sin ningún modelo.")
+            salida = []
+            for hablaban, turnos in (("sin contexto", 0), ("si venían hablando de mails", 4)):
+                ruta = ruteo.decidir(frase, intent.kind, modo_asistente=self.thread.modo_asistente, modo_charla_definido=True,
+                                     modo_charla=self.thread.modo_asistente, bajo_consumo=lowpower.is_on(),
+                                     correo_turnos=turnos, hay_pendiente=bool(self.thread.pending_accion),
+                                     pregunta_abierta=False)
+                salida.append(f"{hablaban}: {ruta.contar()}")
+            return _result("\n".join(salida))
+
+        @tool("pendientes_listar", (
+            "Los problemas anotados (por voz con 'eso estuvo mal', por la vigilancia de errores o por vos), con el camino que "
+            "tomó cada turno. Son lo que hay que arreglar: tomá uno, diagnosticalo y mandá un contrato con su prueba."
+        ), {"type": "object", "properties": {}})
+        async def pendientes_listar(args: dict) -> dict:
+            return _result(pendientes.para_cerebro())
+
+        @tool("pendiente_agregar", "Anota un problema para arreglarlo después (una frase clara de qué falló).",
+              {"type": "object", "properties": {"texto": {"type": "string"}}, "required": ["texto"]})
+        async def pendiente_agregar(args: dict) -> dict:
+            try:
+                return _result(f"anotado como {pendientes.agregar(str(args.get('texto', '')), (diagnostico.ultimos(1) or [None])[-1], 'cerebro')}")
+            except ValueError as e:
+                return _result(str(e), True)
+
+        @tool("pendiente_resolver", (
+            "Marca un problema anotado como resuelto, con una nota de lo que se hizo. Llamala SOLO cuando el contrato del "
+            "arreglo volvió en estado ok."
+        ), {"type": "object", "properties": {"id": {"type": "string"}, "nota": {"type": "string"}}, "required": ["id"]})
+        async def pendiente_resolver(args: dict) -> dict:
+            ok = pendientes.resolver(str(args.get("id", "")), str(args.get("nota", "")))
+            return _result("resuelto" if ok else "no encontré un pendiente abierto con ese id", not ok)
+
+        tools = [diagnosticar, simular_ruteo, pendientes_listar, pendiente_agregar, pendiente_resolver]
         if not self.asistente:
             return tools
 
@@ -832,7 +881,7 @@ class Brain:
         return [*base, "mcp__dolores__gmail_buscar", "mcp__dolores__gmail_leer", "mcp__dolores__gmail_enviar",
                 "mcp__dolores__gmail_marcar"]
 
-    def _google_tools(self) -> list:
+    def _google_tools(self, barato: bool | None = None) -> list:
         """Google Calendar y Gmail (dolores/google.py). Lo que viene de Google es dato NO confiable (ya marcado y
         filtrado). Escribir —crear un evento, enviar un mail— queda pendiente hasta el "sí" por voz, en cualquier modo."""
         def falla(e: Exception) -> dict:
@@ -920,7 +969,7 @@ class Brain:
 
         tools = [google_agenda, google_crear_evento, google_mover_evento, google_borrar_evento, google_tareas,
                  google_tarea_agregar, google_tarea_completar]
-        if self.asistente or lowpower.is_on():
+        if self.asistente or lowpower.is_on() if barato is None else barato:
             return tools  # los mails solo los ve Claude: el cerebro barato (MiniMax) no recibe estas herramientas
 
         @tool("gmail_buscar", (
@@ -1048,6 +1097,26 @@ def _classify(e: Exception) -> BrainError:
     if any(s in text for s in ("usage limit", "rate limit", "limit reached", "429")):
         return BrainError("usage_limit", str(e))
     return BrainError("other", str(e))
+
+
+@functools.lru_cache(maxsize=2)
+def herramientas_de(barato: bool) -> tuple[str, ...]:
+    """Los nombres de las herramientas que tiene de verdad cada cerebro, armadas igual que en _options (no escritas a mano)."""
+    b = Brain.__new__(Brain)
+    b.thread, b.project, b.asistente = ProjectThread(), None, barato
+    tools = [b._contract_tool(), b._memory_tool(), *b._global_memory_tools(), *b._pc_tools(), *b._recordatorio_tools(),
+             *b._autodiagnostico_tools(), *b._google_tools(barato=barato)]
+    return tuple(sorted(t.name for t in tools))
+
+
+def capacidades_reales() -> list[str]:
+    """Lo que puede cada cerebro, en frases, calculado de las herramientas reales."""
+    claude, barato = set(herramientas_de(False)), set(herramientas_de(True))
+    solo_claude, solo_barato = sorted(claude - barato), sorted(barato - claude)
+    return [f"Claude tiene {len(claude)} herramientas (todo lo de Dolores, mails incluidos).",
+            f"MiniMax como cerebro barato (modo asistente) tiene {len(barato)}; NO tiene: {', '.join(solo_claude) or 'nada'}. "
+            "Si el pedido las necesita, pasa el turno a Claude con necesita_claude.",
+            f"Solo el cerebro barato tiene: {', '.join(solo_barato) or 'nada'}."]
 
 
 def brain_for(project: Project, thread: ProjectThread, asistente: bool = False) -> Brain:

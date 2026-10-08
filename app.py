@@ -23,7 +23,7 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import (aprender, charla, chatlog, diagnostico, diario, documentos, briefing, filtro, google, intents, launcher, lowpower, nuevo_proyecto,
+from dolores import (aprender, charla, chatlog, diagnostico, diario, pendientes, ruteo, vigilancia, documentos, briefing, filtro, google, intents, launcher, lowpower, nuevo_proyecto,
                      notas, pantalla, quick, recordatorios, registro, selfmod, semantica, temporizadores, usage, vision, vivo, voice, voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
@@ -491,6 +491,7 @@ async def _buscar_en_la_web(consulta: str, motor: str, speak: bool) -> None:
 _TAREAS: set = set()  # tareas en segundo plano: sin esta referencia Python las puede descartar a medio camino
 _PIDE_GUARDAR = re.compile(r"\b(?:guard[aá]\w*|anot[aá]\w*|acord[aá]te|record[aá]\w*|apunt[aá]\w*|no\s+te\s+olvid\w+)\b", re.I)
 RECORDATORIOS_CADA_S = 30
+VIGILANCIA_CADA_S = 600  # cada cuánto mira su propio registro de errores
 GOOGLE_AVISOS_CADA_S = 120  # cada cuánto mira eventos próximos y mails importantes (una llamada corta a Google)
 
 
@@ -552,6 +553,18 @@ async def _vigia_recordatorios() -> None:
             raise
         except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: no es motivo para callar el resto
             print(f"[google] avisos: {type(e).__name__}: {e}", flush=True)
+        try:  # fallos que se repiten en el registro: se anotan como pendientes y se avisa una vez
+            ahora = time.monotonic()
+            if (os.getenv("DOLORES_VIGILANCIA", "1") != "0" and ahora - _PROCESO.get("vigilancia_t", 0) >= VIGILANCIA_CADA_S
+                    and st.get("orb") not in ("thinking", "searching", "executing", "speaking")):
+                _PROCESO["vigilancia_t"] = ahora
+                for frase in await asyncio.to_thread(vigilancia.revisar):
+                    async with st["lock"]:
+                        await say(frase, True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 — vigilar es un extra
+            print(f"[vigilancia] {type(e).__name__}: {e}", flush=True)
         await asyncio.sleep(RECORDATORIOS_CADA_S)
 
 
@@ -669,6 +682,15 @@ async def _intent_local(intent: "intents.Intent", speak: bool):
         except Exception as e:  # noqa: BLE001 — sin red, sin permiso o sin esa lista: se dice y se sigue
             print(f"[google] tareas: {type(e).__name__}: {e}", flush=True)
             return await say(str(e) if isinstance(e, google.GoogleError) else "No pude con las tareas.", speak)
+
+    if intent.kind == "issue_add":  # "eso estuvo mal": el turno anterior, con su camino, queda anotado para arreglarlo
+        try:
+            pid = pendientes.agregar(intent.arg, diagnostico.previo(), "voz")
+        except ValueError as e:
+            return await say(str(e), speak)
+        return await say(f"Anotado como {pid}. Cuando quieras, decime: arreglá los pendientes.", speak)
+    if intent.kind == "issue_list":
+        return await say(pendientes.resumen_para_voz(), speak)
 
     if intent.kind == "briefing":  # el resumen del día: cada parte en su frase, sin IA
         frases = await briefing.armar()
@@ -866,25 +888,20 @@ async def handle(text: str, speak: bool) -> None:
             await ui_state("thinking", agent="")  # comando rápido: sin modelo
             return await say(await quick.execute(q, project, text), speak)
 
-        # Los mails solo los ve Claude (MiniMax no tiene las herramientas de Gmail): mientras se habla de ellos, y en
-        # los seguimientos que no los nombran ("borralos", "esos cuatro"), el turno no se queda en la charla barata.
-        st_c = _state()
-        if charla.menciona_correo(text):
-            st_c["correo_turnos"] = charla.CORREO_TURNOS
-        elif st_c.get("correo_turnos", 0) > 0 and charla.sigue_el_correo(text):
-            pass  # seguimiento: sigue Claude y no se descuenta
-        else:
-            st_c["correo_turnos"] = max(0, st_c.get("correo_turnos", 0) - 1)
+        # Quién atiende el turno lo decide dolores/ruteo.py (la misma función que usa simular_ruteo para explicarlo).
+        # Los mails solo los ve Claude: mientras se habla de ellos, y en los seguimientos ("borralos", "esos cuatro"),
+        # el turno no se queda en la charla barata.
+        st = _state()
+        ruta = ruteo.decidir(
+            text, intent.kind, modo_asistente=bool(thread.modo_asistente), modo_charla_definido="modo_charla" in st,
+            modo_charla=st.get("modo_charla") is True, bajo_consumo=lowpower.is_on(),
+            correo_turnos=st.get("correo_turnos", 0), hay_pendiente=bool(thread.pending_contract or thread.pending_accion),
+            pregunta_abierta=bool(st.get("pregunta_brain")))
+        st["correo_turnos"] = ruta.correo_turnos
         # Charla: si el turno no es trabajo, lo contesta MiniMax (o una frase fija) y no va al cerebro.
         # approve/reject nunca entran acá: esos van siempre al cerebro.
-        if intent.kind not in ("approve", "reject", "pantalla") and st_c.get("correo_turnos", 0) <= 0:
-            st = _state()
-            if "modo_charla" in st:
-                charla_on = st["modo_charla"] is True
-            else:
-                charla_on = (charla.es_charla(text) or charla.respuesta_fija(text) is not None
-                             or charla.es_conversacion(text, hay_contrato=bool(thread.pending_contract or thread.pending_accion),
-                                                       pregunta_abierta=bool(st.get("pregunta_brain"))))
+        if ruta.charla_primero:
+            charla_on = True
             if charla_on and (dicho := await _responder_charla(text, speak)):
                 diagnostico.marcar(via="charla fija" if charla.respuesta_fija(text) is not None
                                    else "charla de MiniMax (sin herramientas)")
@@ -900,16 +917,12 @@ async def handle(text: str, speak: bool) -> None:
                 st["pregunta_brain"] = False
                 return
 
-        # Modo asistente: piensa MiniMax (barato); Claude solo si lo pide ("con Claude") o si MiniMax falla.
-        correo_activo = st_c.get("correo_turnos", 0) > 0
-        barato = bool(thread.modo_asistente and not charla.pide_claude(text) and st_c.get("correo_turnos", 0) <= 0
-                      and intent.kind != "pantalla")  # el correo y la pantalla solo los ve Claude
+        # Modo asistente: piensa MiniMax (barato); Claude solo si lo pide ("con Claude"), si se habla de mails o de la
+        # pantalla (solo Claude los ve) o si MiniMax falla.
+        barato = ruta.barato
         _state()["claude_forzado"] = bool(thread.modo_asistente and not barato)
-        agente = "minimax" if (barato or lowpower.is_on()) else "claude"
-        diagnostico.marcar(via=f"cerebro {'MiniMax (barato)' if agente == 'minimax' else 'Claude'}",
-                           razon=("hablaban de mails: solo Claude los ve" if correo_activo and not barato else
-                                  "modo asistente barato" if barato else "bajo consumo" if lowpower.is_on() else
-                                  "pidió a Claude" if charla.pide_claude(text) else "modo normal"))
+        agente = ruta.agente
+        diagnostico.marcar(via=f"cerebro {'MiniMax (barato)' if agente == 'minimax' else 'Claude'}", razon=ruta.razon)
         await ui_state("thinking", agent=agente)  # piensa el cerebro: violeta, o azul con MiniMax
         reply = cl.Message(content="", author=_autor(agente))
         speaker = _speaker() if speak else None
@@ -1016,9 +1029,14 @@ async def start() -> None:
         _state()["previo_asist"] = project.project_id  # al pasar a desarrollador vuelve a este proyecto
         _activate(registry.resolve("dolores"), recordar=False)
     modo_dicho = "asistente" if _state().get("modo_charla") else "desarrollador"
-    if _leer_reinicio():  # volvió de un reinicio pedido: avisar y preguntar cómo seguir
-        aviso = (f"Ya me reinicié. ¿Por dónde continuamos?" if project
-                 else "Ya me reinicié. ¿Qué proyecto abrimos?")
+    if reinicio := _leer_reinicio():  # volvió de un reinicio pedido: avisar qué cambió y preguntar cómo seguir
+        try:
+            cambio = await asyncio.to_thread(selfmod.ultimo_cambio, float(reinicio.get("t", 0)) - 900)
+        except Exception:  # noqa: BLE001 — contar qué cambió es un extra
+            cambio = ""
+        que = f" Apliqué: {' '.join(cambio.split()[:14])}." if cambio else ""
+        aviso = (f"Ya me reinicié.{que} ¿Por dónde continuamos?" if project
+                 else f"Ya me reinicié.{que} ¿Qué proyecto abrimos?")
     else:
         aviso = (f"Hola, Sebastián. Estoy lista en modo {modo_dicho}." if project
                  else "Hola, Sebastián. ¿Qué proyecto abrimos?")

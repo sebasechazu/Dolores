@@ -42,6 +42,15 @@ _BRIEFING = re.compile(
     r"^(?:(?:dame|decime|haceme|armame|leeme|pasame)\s+(?:el|mi|un)\s+)?(?:resumen|briefing)"
     r"(?:\s+(?:del\s+dia|de\s+hoy|matutino|diario))?$|^(?:que\s+hay\s+para\s+hoy|(?:arranquemos|arranca|empecemos|empeza)\s+(?:el\s+)?dia)$")
 
+# Problemas anotados (dolores/pendientes.py): "eso estuvo mal" reporta el turno anterior; el resto de la frase es la nota
+_PROBLEMA = re.compile(
+    r"^(?:(?:eso|esto|lo\s+que\s+hiciste)\s+(?:estuvo|esta|salio|fue)\s+mal|(?:eso|esto)\s+no\s+(?:funciono|anduvo|sirvio|era)"
+    r"|(?:anota|anotame|anotalo|reporta|reportame|guarda|registra)\w*\s+(?:este|ese|el|un)\s+(?:problema|error|fallo|bug)"
+    r"|esto\s+es\s+un\s+(?:problema|error|fallo|bug))\s*(?:que\s+)?[:,.]?\s*(?P<n>.*)$")
+_PROBLEMAS_LISTA = re.compile(
+    r"^(?:que\s+problemas\s+(?:tenemos|anotamos|hay|tengo)(?:\s+anotados)?|(?:mis\s+|los\s+)?problemas\s+anotados|"
+    r"lista(?:me)?\s+(?:los\s+)?problemas(?:\s+anotados)?)$")
+
 _PANTALLA = re.compile(
     r"^(?:que\s+(?:dice|hay|veo|ves|estoy\s+viendo|estas\s+viendo)|leeme|lee|mira|mirame|fijate\s+en)\s+(?:en\s+)?"
     r"(?:mi\s+|la\s+|esta\s+)?pantalla\b|^que\s+dice\s+(?:el|ese|este)\s+error\b|^(?:mira|mirame|lee|leeme)\s+(?:el|ese|este)\s+error\b")
@@ -62,6 +71,9 @@ def _tomar(texto: str, t: str, m: re.Match, grupo: str) -> str:
 
 def reconocer(t: str, texto: str) -> tuple[str, str, str] | None:
     """(tipo, arg, extra) si la frase es uno de estos comandos; None si no."""
+    # La transcripción capitaliza ("Anotá que…", "Resumen del día"): los patrones están en minúsculas y sin re.I, y sin
+    # esto ninguno de estos comandos se reconocía hablando. lower() no cambia el largo: _tomar sigue alineando con `texto`.
+    t = t.lower()
     palabras = len(t.split())
     if _CANCELAR_TIMER.match(t):
         return "timer_cancel", "", ""
@@ -72,6 +84,10 @@ def reconocer(t: str, texto: str) -> tuple[str, str, str] | None:
         return "timer", str(minutos), _tomar(texto, t, e, "e") if e else ""
     if (m := _AVISAME_EN.match(t)) and len(m.group("d").split()) <= 3 and (minutos := temporizadores.duracion(m.group("d"))):
         return "timer", str(minutos), ""
+    if _PROBLEMAS_LISTA.match(t):
+        return "issue_list", "", ""
+    if m := _PROBLEMA.match(t):
+        return "issue_add", _tomar(texto, t, m, "n"), ""
     if m := _NOTAS_BUSCAR.match(t):
         return "notes_search", _tomar(texto, t, m, "q"), ""
     if _NOTAS_LEER.match(t):

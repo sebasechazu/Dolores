@@ -1954,14 +1954,16 @@ def _decisiones():
 def _cancelar_temporizador():
     from datetime import datetime, timedelta
     from dolores import recordatorios, temporizadores
-    for r in recordatorios.pendientes():
-        recordatorios.borrar(r["texto"])
-    temporizadores.crear(10, "la pasta")
-    temporizadores.pomodoro()
-    recordatorios.crear(datetime.now() + timedelta(days=1), "Terminó el contrato de alquiler: llamar")
-    assert temporizadores.cancelar() == 3
-    assert [r["texto"] for r in recordatorios.pendientes()] == ["Terminó el contrato de alquiler: llamar"]
-    recordatorios.borrar("contrato")
+    original = recordatorios.PATH
+    recordatorios.PATH = Path(tempfile.mkdtemp()) / "recordatorios.json"  # NUNCA el archivo real del dueño
+    try:
+        temporizadores.crear(10, "la pasta")
+        temporizadores.pomodoro()
+        recordatorios.crear(datetime.now() + timedelta(days=1), "Terminó el contrato de alquiler: llamar")
+        assert temporizadores.cancelar() == 3
+        assert [r["texto"] for r in recordatorios.pendientes()] == ["Terminó el contrato de alquiler: llamar"]
+    finally:
+        recordatorios.PATH = original
 
 
 @check("dependencias: hay lockfile con versiones exactas y el CI lo usa")
@@ -1982,13 +1984,24 @@ def _vigia_espera_saludo():
 
 @check("correo: los seguimientos ('borralos', 'esos cuatro') siguen con Claude y no caen en la charla barata")
 def _correo_seguimiento():
-    from dolores import charla
+    from dolores import charla, ruteo
     for f in ("borralos", "mandalos a la papelera", "esos cuatro correos", "archivalos todos", "marcalos como leídos"):
         assert charla.sigue_el_correo(f), f
     assert charla.menciona_correo("mandá esos a la papelera") and charla.menciona_correo("archivá eso")
     assert not charla.sigue_el_correo("contame un chiste")
-    fuente = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
-    assert 'st_c.get("correo_turnos", 0) <= 0' in fuente and fuente.index("correo_turnos") < fuente.index("Charla: si el turno")
+    base = dict(modo_asistente=True, modo_charla_definido=True, modo_charla=True, bajo_consumo=False, hay_pendiente=False,
+                pregunta_abierta=False)
+    con = ruteo.decidir("borralos", "chat", correo_turnos=4, **base)
+    assert (con.charla_primero, con.barato, con.agente, con.correo_turnos) == (False, False, "claude", 4), con
+    sin = ruteo.decidir("borralos", "chat", correo_turnos=0, **base)
+    assert sin.charla_primero and sin.barato and sin.agente == "minimax", sin
+    assert ruteo.decidir("¿tengo mails nuevos?", "chat", correo_turnos=0, **base).agente == "claude"
+    assert ruteo.decidir("contame un chiste", "chat", correo_turnos=4, **base).correo_turnos == 3, "se va descontando"
+    assert ruteo.decidir("pensalo con Claude", "chat", correo_turnos=0, **base).agente == "claude"
+    assert ruteo.decidir("qué hay en pantalla", "pantalla", correo_turnos=0, **base).charla_primero is False
+    assert ruteo.decidir("hola", "chat", correo_turnos=0, **{**base, "modo_asistente": False, "bajo_consumo": True}).agente == "minimax"
+    app_src = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    assert "ruteo.decidir(" in app_src and "ruta.charla_primero" in app_src and "ruta.barato" in app_src
 
 
 @check("autodiagnóstico: Dolores puede mirar el camino de sus turnos y el cerebro barato puede pasarle el turno a Claude")
@@ -2000,19 +2013,20 @@ def _autodiagnostico():
     from dolores.strategist import Brain, ProjectThread
     diagnostico.abrir("borralos a la papelera", "chat")
     diagnostico.marcar(via="charla de MiniMax (sin herramientas)", razon="prueba")
-    datos = json.loads(diagnostico.informe(3, {"modo_asistente": True}))
+    from dolores import strategist
+    datos = json.loads(diagnostico.informe(3, {"modo_asistente": True}, strategist.capacidades_reales()))
     assert datos["ultimos_turnos"][-1]["via"].startswith("charla de MiniMax") and datos["estado"]["modo_asistente"]
-    assert any("gmail_marcar" in c for c in datos["capacidades"])
-    fuente = (Path(__file__).parent / "dolores" / "strategist.py").read_text(encoding="utf-8")
-    assert all(f'"{n}"' in fuente or f'tool("{n}"' in fuente for n in diagnostico.SOLO_CLAUDE)
+    assert any("NO tiene" in c and "gmail_marcar" in c for c in datos["capacidades"]), datos["capacidades"]
     caro, barato = Brain.__new__(Brain), Brain.__new__(Brain)
     for b, asistente in ((caro, False), (barato, True)):
         b.thread, b.project, b.asistente = ProjectThread(), Project("t", Path(tempfile.mkdtemp())), asistente
-    assert [t.name for t in caro._autodiagnostico_tools()] == ["diagnosticar"]
-    assert [t.name for t in barato._autodiagnostico_tools()] == ["diagnosticar", "necesita_claude"]
-    r = asyncio.run(barato._autodiagnostico_tools()[1].handler({"motivo": "hay que borrar mails"}))
+    assert "necesita_claude" not in [t.name for t in caro._autodiagnostico_tools()]
+    assert "diagnosticar" in [t.name for t in barato._autodiagnostico_tools()]
+    escalar = next(t for t in barato._autodiagnostico_tools() if t.name == "necesita_claude")
+    r = asyncio.run(escalar.handler({"motivo": "hay que borrar mails"}))
     assert barato.thread.escalar_motivo == "hay que borrar mails" and not r.get("is_error")
-    informe = asyncio.run(caro._autodiagnostico_tools()[0].handler({"turnos": 2}))["content"][0]["text"]
+    diag = next(t for t in caro._autodiagnostico_tools() if t.name == "diagnosticar")
+    informe = asyncio.run(diag.handler({"turnos": 2}))["content"][0]["text"]
     assert "capacidades" in informe and "estado" in informe
     for texto in (charla.ESTILO_SISTEMA, charla.ESTILO_MODO_CHARLA):
         assert "Nunca digas que no podés" in texto and "ESCALAR" in texto
@@ -2020,6 +2034,140 @@ def _autodiagnostico():
     app_src = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
     assert "thread.escalar_motivo" in app_src and "diagnostico.abrir" in app_src
     assert "diagnosticar" in (Path(__file__).parent / "prompts" / "dolores_system.md").read_text(encoding="utf-8")
+
+
+@check("capacidades: se calculan de las herramientas reales de cada cerebro (no de una lista escrita a mano)")
+def _capacidades_reales():
+    from dolores import strategist
+    claude, barato = set(strategist.herramientas_de(False)), set(strategist.herramientas_de(True))
+    assert {"gmail_buscar", "gmail_leer", "gmail_enviar", "gmail_marcar"} <= claude - barato
+    assert barato - claude == {"necesita_claude"}
+    assert {"diagnosticar", "simular_ruteo", "pendientes_listar", "pendiente_resolver"} <= claude & barato
+
+
+@check("simular_ruteo: explica a quién le toca una frase, sin ejecutar nada")
+def _simular_ruteo():
+    import asyncio
+    from dolores.project_manager import Project
+    from dolores.strategist import Brain, ProjectThread
+    b = Brain.__new__(Brain)
+    b.thread, b.project, b.asistente = ProjectThread(), Project("t", Path(tempfile.mkdtemp())), True
+    b.thread.modo_asistente = True
+    simular = next(t for t in b._autodiagnostico_tools() if t.name == "simular_ruteo")
+    texto = asyncio.run(simular.handler({"frase": "borralos"}))["content"][0]["text"]
+    sin, con = texto.splitlines()
+    assert "charla" in sin and "MiniMax" in sin and "Claude" in con and "mails" in con, texto
+    assert "comando directo" in asyncio.run(simular.handler({"frase": "qué hora es"}))["content"][0]["text"]
+    assert asyncio.run(simular.handler({"frase": ""}))["is_error"]
+
+
+@check("pendientes: se anotan con su camino, no se duplican, se resuelven y se leen en voz alta")
+def _pendientes():
+    from dolores import pendientes
+    original = pendientes.PATH
+    pendientes.PATH = Path(tempfile.mkdtemp()) / "pendientes.json"
+    try:
+        assert pendientes.resumen_para_voz() == "No hay problemas anotados."
+        a = pendientes.agregar("no borró los mails", {"dijo": "borralos", "via": "charla de MiniMax", "otro": "x"}, "voz")
+        assert a == "P-001" and pendientes.agregar("no borró los mails", None, "voz") == a
+        b = pendientes.agregar("", {"dijo": "abrí algo", "error": "boom"}, "vigilancia")
+        assert b == "P-002"
+        assert pendientes.listar()[0]["turno"] == {"dijo": "borralos", "via": "charla de MiniMax"}, "solo el camino, sin extras"
+        assert "2 problemas" in pendientes.resumen_para_voz() and "P-001" in pendientes.para_cerebro()
+        assert pendientes.resolver("p-001", "ruteo corregido") and not pendientes.resolver("P-001") and not pendientes.resolver("P-9")
+        assert [d["id"] for d in pendientes.listar()] == ["P-002"] and len(pendientes.listar(solo_abiertos=False)) == 2
+        try:
+            pendientes.agregar("", None)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("aceptó un problema vacío")
+    finally:
+        pendientes.PATH = original
+
+
+@check("por voz: 'eso estuvo mal' anota el problema y 'qué problemas anotamos' los lista (sin IA)")
+def _problemas_por_voz():
+    from dolores import intents
+    i = intents.parse("Eso estuvo mal, no borró los mails", False)
+    assert (i.kind, i.arg) == ("issue_add", "no borró los mails"), i
+    assert intents.parse("anotá este problema: no me explicó por qué", False).kind == "issue_add"
+    assert intents.parse("esto no funcionó", False).kind == "issue_add"
+    assert intents.parse("qué problemas anotamos", False).kind == "issue_list"
+    assert intents.parse("listame los problemas", False).kind == "issue_list"
+    assert intents.parse("el problema es que no anda", False).kind == "chat", "una frase común no anota nada"
+    # lo que dice la transcripción viene capitalizado: antes ninguno de estos comandos de uso diario se reconocía hablando
+    for frase, tipo in (("Anotá que compre pan", "note"), ("Resumen del día", "briefing"), ("Pomodoro", "pomodoro"),
+                        ("Qué tengo pendiente", "tasks_list"), ("Mis notas", "notes_read")):
+        assert intents.parse(frase, False).kind == tipo, frase
+
+
+@check("diagnóstico persistente: sobrevive al reinicio y 'previo' es el turno anterior al que está en curso")
+def _diagnostico_persistente():
+    from dolores import diagnostico
+    original, copia = diagnostico.ARCHIVO, list(diagnostico._turnos)
+    diagnostico.ARCHIVO = Path(tempfile.mkdtemp()) / "diagnostico.json"
+    try:
+        diagnostico._turnos.clear()
+        diagnostico.abrir("borralos", "chat")
+        diagnostico.marcar(via="charla de MiniMax", razon="prueba")
+        diagnostico.abrir("eso estuvo mal", "issue_add")
+        assert diagnostico.previo()["dijo"] == "borralos"
+        recargado = diagnostico._cargar()
+        assert [t["dijo"] for t in recargado] == ["borralos", "eso estuvo mal"] and recargado[0]["via"] == "charla de MiniMax"
+        diagnostico.ARCHIVO.write_text("{no es json", encoding="utf-8")
+        assert len(diagnostico._cargar()) == 0, "un archivo dañado no impide arrancar"
+    finally:
+        diagnostico.ARCHIVO = original
+        diagnostico._turnos.clear()
+        diagnostico._turnos.extend(copia)
+
+
+@check("vigilancia: un fallo que se repite se anota una sola vez; el ruido (voz, red) y lo aislado no")
+def _vigilancia():
+    from datetime import datetime
+    from dolores import pendientes, vigilancia
+    o_est, o_pen = vigilancia.ESTADO, pendientes.PATH
+    carpeta = Path(tempfile.mkdtemp())
+    vigilancia.ESTADO, pendientes.PATH = carpeta / "v.json", carpeta / "p.json"
+    try:
+        ahora = datetime(2026, 10, 8, 12, 0, 0)
+        lineas = []
+        for minuto in (1, 2, 3):
+            lineas.append(f"2026-10-08 11:0{minuto}:00 INFO [google] avisos: GoogleError: token {minuto}00 vencido")
+            lineas.append(f"2026-10-08 11:1{minuto}:00 INFO [voz] fragmento {minuto}: no se pudo transcribir")
+        lineas += ["2026-10-08 11:30:00 INFO [recordatorios] algo falló una vez", "2026-10-08 11:31:00 INFO listo",
+                   "2026-10-07 01:00:00 INFO [google] avisos: GoogleError: token 9 vencido"]
+        log = carpeta / "dolores.log"
+        log.write_text("\n".join(lineas), encoding="utf-8")
+        hallado = vigilancia.hallazgos(log, ahora)
+        assert len(hallado) == 1 and hallado[0][1] == 3 and "google" in hallado[0][2], hallado
+        frases = vigilancia.revisar(log, ahora)
+        assert len(frases) == 1 and "P-001" in frases[0] and "3 veces" in frases[0], frases
+        assert vigilancia.revisar(log, ahora) == [], "no se ofrece dos veces"
+        assert pendientes.listar()[0]["origen"] == "vigilancia"
+    finally:
+        vigilancia.ESTADO, pendientes.PATH = o_est, o_pen
+
+
+@check("automejora con prueba: un cambio de código sin prueba se rechaza; prompts, interfaz y documentos no la necesitan")
+def _automejora_con_prueba():
+    from dolores import selfmod
+    assert selfmod.falta_prueba(["dolores/voice.py"]) and selfmod.falta_prueba(["app.py", "public/dolores.css"])
+    assert not selfmod.falta_prueba(["dolores/voice.py", "tests/test_voz.py"])
+    assert not selfmod.falta_prueba(["app.py", "selftest.py"])
+    assert not selfmod.falta_prueba(["public/dolores.css", "prompts/dolores_system.md", "README.md"])
+    assert not selfmod.falta_prueba([])
+    assert any("pytest" in c for c in selfmod.SELF_VALIDATE), "la validación corre también las pruebas de tests/"
+    exe = (Path(__file__).parent / "dolores" / "executor.py").read_text(encoding="utf-8")
+    assert "selfmod.falta_prueba(report.files_changed)" in exe and "prueba_falla_antes" in exe
+    assert isinstance(selfmod.ultimo_cambio(0), str) and selfmod.prueba_falla_antes("HEAD", ["app.py"]) is None
+
+
+@check("al volver de un reinicio, Dolores dice qué cambió")
+def _aviso_de_reinicio():
+    fuente = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    assert "selfmod.ultimo_cambio" in fuente and "Apliqué:" in fuente
 
 
 if __name__ == "__main__":

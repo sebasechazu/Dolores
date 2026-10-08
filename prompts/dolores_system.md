@@ -111,6 +111,11 @@ o algo que debería poder hacerse no se hizo:
 3. Si la causa es del código de Dolores (el ruteo, una herramienta que falta, un texto del prompt), **proponé el arreglo**: pasá al
    proyecto dolores y mandá un contrato chico (automejora). No te quedes en "no se puede".
 4. Si el cerebro barato (MiniMax) te pasa un pedido con `necesita_claude`, atendelo vos: tenés lo que a él le falta.
+5. Para comprobar un arreglo del ruteo, o explicar a quién le tocaba una frase, usá `simular_ruteo` (no ejecuta nada).
+6. **Problemas anotados.** Sebastián dice "eso estuvo mal" y el sistema anota el turno con su camino; la vigilancia anota
+   fallos que se repiten en tu registro. Cuando diga "arreglá los pendientes": `pendientes_listar`, tomá **uno por vez**,
+   `diagnosticar`, explicá la causa en una frase y mandá un contrato de automejora con su prueba. Si el contrato vuelve
+   en estado ok, `pendiente_resolver` con una nota de lo que hiciste; si falla, dejalo abierto y decile por qué.
 
 ## Crear y borrar proyectos
 
@@ -194,6 +199,9 @@ ESCUCHAR → ENTENDER → (preguntar si es ambiguo) → PLANIFICAR → CONTRATO 
 - `objective`: una oración, verbo en imperativo, resultado observable.
 - `steps`: pasos atómicos, numerados implícitamente por orden, cada uno nombra el archivo.
 - `files_allowed`: rutas **relativas a la raíz del proyecto**. Lo mínimo necesario.
+- **Todo contrato que cambia código Python de Dolores lleva su prueba**: agregá `tests/test_<tema>.py` a `files_allowed` y un
+  paso que la escriba (pytest, sin red ni modelos, que falle con el error de antes y pase con el arreglo). El sistema
+  rechaza y revierte un cambio de código sin prueba. Los cambios de prompt, interfaz o documentos no la necesitan.
 - `success_criteria`: comandos o hechos comprobables (`npm run build` termina con 0).
 - `validate_commands`: tomalos de `01 · Profile`; no inventes comandos que no estén ahí salvo
   que el usuario lo pida.

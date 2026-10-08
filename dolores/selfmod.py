@@ -9,9 +9,13 @@ Reglas que impone el código (no el modelo):
 """
 from __future__ import annotations
 
+import os
 import posixpath
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -19,7 +23,7 @@ from .project_manager import Project
 
 DOLORES_ROOT = Path(__file__).resolve().parent.parent
 PY = f'"{sys.executable}"'  # el Python de Dolores: "python" en el PATH puede ser otro intérprete
-SELF_VALIDATE = [f"{PY} -m compileall -q app.py dolores selftest.py", f"{PY} selftest.py"]
+SELF_VALIDATE = [f"{PY} -m compileall -q app.py dolores selftest.py", f"{PY} selftest.py", f"{PY} -m pytest tests -q"]
 RESTART_CODE = 75  # run_dolores.py relanza el servidor cuando sale con este código
 MEMORY_REL = "memoria"  # lo que Dolores aprendió: versionado aparte y preservado en reversiones
 # Archivos que sostienen la seguridad: tocarlos SIEMPRE exige el "sí" del humano.
@@ -60,6 +64,68 @@ __pycache__/
 
 class SelfModError(Exception):
     pass
+
+
+def _es_prueba(ruta: str) -> bool:
+    ruta = ruta.replace("\\", "/")
+    return ruta == "selftest.py" or (ruta.startswith("tests/") and ruta.endswith(".py"))
+
+
+def falta_prueba(archivos: list[str]) -> bool:
+    """True si el cambio toca código Python y ninguna prueba (tests/*.py o selftest.py): un arreglo sin prueba vuelve a
+    romperse sin que nadie se entere. Cambios solo de prompt, interfaz o documentos no la necesitan."""
+    cambiados = [a.replace("\\", "/") for a in archivos]
+    codigo = [a for a in cambiados if a.endswith(".py") and not _es_prueba(a)]
+    return bool(codigo) and not any(_es_prueba(a) for a in cambiados)
+
+
+def prueba_falla_antes(sha: str, archivos: list[str]) -> bool | None:
+    """Corre las pruebas NUEVAS (tests/*.py) contra el código de antes del cambio: True si fallan (prueban algo de verdad),
+    False si pasan igual (quizá no cubren el arreglo), None si no se pudo o no hay pruebas en tests/. Informativo."""
+    pruebas = [a.replace("\\", "/") for a in archivos if a.replace("\\", "/").startswith("tests/") and a.endswith(".py")]
+    if not pruebas:
+        return None
+    destino = None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            destino = Path(tmp) / "previo"
+            _git("worktree", "add", "--detach", str(destino), sha)
+            for rel in pruebas:
+                (destino / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(DOLORES_ROOT / rel, destino / rel)
+            r = subprocess.run([sys.executable, "-m", "pytest", *pruebas, "-q", "-x", "-p", "no:cacheprovider"], cwd=destino,
+                               capture_output=True, timeout=240, env={**os.environ, "DOLORES_NO_WARMUP": "1"})
+            return r.returncode != 0
+    except (OSError, subprocess.SubprocessError, SelfModError):
+        return None
+    finally:
+        if destino is not None:
+            try:
+                _git("worktree", "remove", "--force", str(destino))
+            except SelfModError:
+                pass
+
+
+def ultimo_cambio(desde: float = 0.0) -> str:
+    """Qué cambió la última automejora aceptada (o deshecha) desde `desde` (segundos desde 1970), en pocas palabras.
+    "" si no hubo ninguna. Para decirlo al volver de un reinicio."""
+    try:
+        log = _git("log", "--format=%ct%x09%s", "-n", "20").splitlines()
+    except SelfModError:
+        return ""
+    for linea in log:
+        try:
+            ts, asunto = linea.split("\t", 1)
+        except ValueError:
+            continue
+        if not asunto.startswith(COMMIT_PREFIX) or float(ts) < desde:
+            continue
+        que = asunto[len(COMMIT_PREFIX):].strip()
+        if que.startswith(("snapshot antes de", "memoria")):
+            continue
+        que = re.sub(r"^C-\d+\s+", "", que)
+        return ("deshice " + que[len("revertido"):].strip()) if que.startswith("revertido") else que
+    return ""
 
 
 def is_self(project: Project) -> bool:

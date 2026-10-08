@@ -263,7 +263,17 @@ async def execute_contract(contract: dict, project: Project) -> ExecutionReport:
     except selfmod.SelfModError as e:
         return ExecutionReport(cid, "rejected", f"Sin snapshot no hay automejora: {e}")
     report = await _execute(contract, project, strict=True)
+    if report.status == "ok" and selfmod.falta_prueba(report.files_changed):
+        # Todo arreglo de código lleva su prueba: sin ella el mismo error vuelve y nadie lo nota
+        report.status = "failed"
+        report.executor_summary += (" | FALTA UNA PRUEBA: el cambio toca código y no agrega ni modifica ninguna prueba. "
+                                    "Reemití el contrato con tests/test_<tema>.py en files_allowed y un paso que la escriba")
     if report.status == "ok":
+        antes = await asyncio.to_thread(selfmod.prueba_falla_antes, snap, report.files_changed)
+        if antes is False:
+            report.executor_summary += " | AVISO: la prueba nueva también pasa sin el arreglo; puede que no lo cubra"
+        elif antes:
+            report.executor_summary += " | la prueba nueva falla sin el arreglo: lo cubre"
         await asyncio.to_thread(selfmod.accept, cid, contract["objective"])
         report.restart_required = True
         report.executor_summary += " | Aplicado al reiniciar."
