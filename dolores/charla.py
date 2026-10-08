@@ -370,7 +370,19 @@ def pide_claude(texto: str) -> bool:
     return bool(_PIDE_CLAUDE.search(_normalizar(texto or "")))
 
 
-_CORREO = re.compile(r"\b(?:mails?|e mails?|emails?|correos?|gmail|bandeja)\b")
+_CORREO = re.compile(r"\b(?:mails?|e mails?|emails?|correos?|gmail|bandeja|papelera|archiv\w+)\b")
+# Seguimientos que no nombran el correo pero hablan de él ("borralos", "esos cuatro", "marcalos como leídos"): solo
+# valen mientras se viene hablando de mails (ver CORREO_TURNOS)
+_CORREO_SEGUIMIENTO = re.compile(
+    r"\b(?:borr\w+|elimin\w+|descart\w+|marc\w+|archiv\w+|mand\w+|envi\w+|respond\w+|contest\w+|le\w+)\b|"
+    r"\b(?:esos|esas|los|las|ese|esa|el)\s+(?:\w+\s+)?(?:correos?|mails?|mensajes?)\b|\b(?:todos|todas)\b|"
+    r"\b(?:cuatro|tres|dos|cinco|seis)\b")
+CORREO_TURNOS = 4  # tras hablar de mails, tantos turnos más siguen con Claude (MiniMax no tiene las herramientas de Gmail)
+
+
+def sigue_el_correo(texto: str) -> bool:
+    """True si la frase parece un seguimiento de lo que se venía hablando de mails, sin nombrarlos."""
+    return bool(_CORREO_SEGUIMIENTO.search(_normalizar(texto or "")))
 
 
 def menciona_correo(texto: str) -> bool:

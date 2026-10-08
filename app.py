@@ -546,6 +546,8 @@ async def _vigia_recordatorios() -> None:
                 for frase in await asyncio.to_thread(google.avisos_pendientes):
                     async with st["lock"]:
                         await say(frase, True)
+                    if charla.menciona_correo(frase):  # avisó de un mail: "borralos" enseguida es sobre ese mail
+                        st["correo_turnos"] = charla.CORREO_TURNOS
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: no es motivo para callar el resto
@@ -862,9 +864,18 @@ async def handle(text: str, speak: bool) -> None:
             await ui_state("thinking", agent="")  # comando rápido: sin modelo
             return await say(await quick.execute(q, project, text), speak)
 
+        # Los mails solo los ve Claude (MiniMax no tiene las herramientas de Gmail): mientras se habla de ellos, y en
+        # los seguimientos que no los nombran ("borralos", "esos cuatro"), el turno no se queda en la charla barata.
+        st_c = _state()
+        if charla.menciona_correo(text):
+            st_c["correo_turnos"] = charla.CORREO_TURNOS
+        elif st_c.get("correo_turnos", 0) > 0 and charla.sigue_el_correo(text):
+            pass  # seguimiento: sigue Claude y no se descuenta
+        else:
+            st_c["correo_turnos"] = max(0, st_c.get("correo_turnos", 0) - 1)
         # Charla: si el turno no es trabajo, lo contesta MiniMax (o una frase fija) y no va al cerebro.
         # approve/reject nunca entran acá: esos van siempre al cerebro.
-        if intent.kind not in ("approve", "reject", "pantalla"):
+        if intent.kind not in ("approve", "reject", "pantalla") and st_c.get("correo_turnos", 0) <= 0:
             st = _state()
             if "modo_charla" in st:
                 charla_on = st["modo_charla"] is True
@@ -886,7 +897,7 @@ async def handle(text: str, speak: bool) -> None:
                 return
 
         # Modo asistente: piensa MiniMax (barato); Claude solo si lo pide ("con Claude") o si MiniMax falla.
-        barato = bool(thread.modo_asistente and not charla.pide_claude(text) and not charla.menciona_correo(text)
+        barato = bool(thread.modo_asistente and not charla.pide_claude(text) and st_c.get("correo_turnos", 0) <= 0
                       and intent.kind != "pantalla")  # el correo y la pantalla solo los ve Claude
         _state()["claude_forzado"] = bool(thread.modo_asistente and not barato)
         agente = "minimax" if (barato or lowpower.is_on()) else "claude"
@@ -1057,6 +1068,8 @@ async def _bienvenida(aviso: str) -> None:
         try:
             if resumen := await asyncio.wait_for(asyncio.to_thread(google.resumen_del_dia), timeout=10):
                 await say(resumen)
+                if charla.menciona_correo(resumen):
+                    _state()["correo_turnos"] = charla.CORREO_TURNOS
         except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: el saludo ya salió
             print(f"[google] resumen del día: {type(e).__name__}: {e}", flush=True)
 

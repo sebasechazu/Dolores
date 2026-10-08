@@ -1980,6 +1980,17 @@ def _vigia_espera_saludo():
     assert fuente.count('st["saludo_hecho"] = True') == 1
 
 
+@check("correo: los seguimientos ('borralos', 'esos cuatro') siguen con Claude y no caen en la charla barata")
+def _correo_seguimiento():
+    from dolores import charla
+    for f in ("borralos", "mandalos a la papelera", "esos cuatro correos", "archivalos todos", "marcalos como leídos"):
+        assert charla.sigue_el_correo(f), f
+    assert charla.menciona_correo("mandá esos a la papelera") and charla.menciona_correo("archivá eso")
+    assert not charla.sigue_el_correo("contame un chiste")
+    fuente = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    assert 'st_c.get("correo_turnos", 0) <= 0' in fuente and fuente.index("correo_turnos") < fuente.index("Charla: si el turno")
+
+
 if __name__ == "__main__":
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)
