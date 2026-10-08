@@ -6,7 +6,7 @@ package_manager: uv (venv en .venv)
 os: windows
 agents_md_version: 1
 max_attempts: 3
-last_sync: 2026-10-04T13:43:02Z
+last_sync: 2026-10-08T11:58:18Z
 ---
 
 # AGENTS.md — Contrato operativo (Dolores sobre sí misma)
@@ -101,6 +101,6 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 
 ## 06 · Handoff
 <!-- DOLORES:BEGIN handoff -->
-**C-0001** · ok · Módulo launcher con lista blanca y comando de voz para abrir Spotify | Aplicado al reiniciar.
-Archivos: dolores/intents.py, dolores/launcher.py
+**C-0001** · ok · Saludohablado al iniciar sesión, una sola vez, sin esperar el micrófono | Aplicado al reiniciar.
+Archivos: app.py
 <!-- DOLORES:END handoff -->
