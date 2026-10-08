@@ -68,7 +68,7 @@ ESCALAR = "ESCALAR"  # lo que MiniMax contesta cuando el pedido necesita al cere
 MAX_CONTEXTO = (("profile", 1500), ("directive", 400), ("handoff", 400))  # caracteres por sección del agents.md
 MAX_MEMORIA = 700
 MAX_HISTORIAL = 20  # mensajes de la charla que MiniMax ve en cada turno (cada llamada arranca sin memoria)
-MAX_MEMORIA_CHARLA = 1600  # el modo asistente vive de lo que sabe del dueño: más lugar que el resumen común
+MAX_MEMORIA_CHARLA = 2000  # el modo asistente vive de lo que sabe del dueño: más lugar que el resumen común
 
 # Pedidos de trabajo sobre el código: van directo al cerebro, sin gastar una llamada a MiniMax para que escale.
 # Corta a propósito: lo que no esté acá lo intenta MiniMax con el resumen del proyecto, y si no puede, ESCALAR.
@@ -265,10 +265,10 @@ def contexto_proyecto(project) -> str:
     return "\n\n".join(partes)
 
 
-def contexto_modo_charla() -> str:
-    """Lo único que lleva el modo asistente: la memoria global (quién es Sebastián). Sin agents.md: cuesta menos."""
+def contexto_modo_charla(texto: str = "") -> str:
+    """Lo único que lleva el modo asistente: lo que sabe del dueño, lo más relacionado con lo que dice primero."""
     try:
-        return global_memory.render().strip()[:MAX_MEMORIA_CHARLA]
+        return global_memory.relevante(texto, MAX_MEMORIA_CHARLA)
     except Exception:  # noqa: BLE001 — sin memoria se charla igual
         return ""
 

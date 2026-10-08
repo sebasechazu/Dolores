@@ -30,6 +30,12 @@ SISTEMA = (
     "- dueño: un hecho DURADERO sobre quién es Sebastián (familia y gente cercana, trabajo, estudios, rutinas, valores, "
     "metas). Tercera persona, menos de 20 palabras: `dueño: Sebastián tiene un perro que se llama Tango`.\n"
     "- preferencias: gustos y cómo quiere que le hablen: `preferencias: A Sebastián le gusta el mate amargo`.\n"
+    "- gente: una persona cercana a Sebastián y quién es para él (pareja, familia, amigos, colegas): `gente: Lucía es su "
+    "hermana y vive en Rosario`.\n"
+    "- metas: algo que quiere lograr o planea (viajes, estudios, proyectos de vida): `metas: quiere correr una media "
+    "maratón en 2027`.\n"
+    "- corregir: cuando Sebastián CORRIGE algo que ya se sabía: `corregir: fragmento exacto del dato viejo | dato nuevo "
+    "completo` (`corregir: perro se llama Tango | El perro de Sebastián se llama Rocco`).\n"
     "- animo: cómo está hoy, en pocas palabras, solo si se nota (`animo: cansado pero contento`). Como mucho una por pasada.\n"
     "- tema: un tema del que hablaron, en 2 a 4 palabras (`tema: el viaje a Mendoza`). Hasta tres.\n"
     "- guardar: algo que Sebastián pidió expresamente que guardes o anotes (\"guardá esto\", \"anotá que…\", \"acordate de…\"), "
@@ -42,7 +48,7 @@ SISTEMA = (
     "No guardes nunca claves, contraseñas, números de tarjeta, rutas ni nada técnico de proyectos de código. "
     "No inventes ni deduzcas de más. Si no hay nada que guardar, respondé solo: NADA."
 )
-_CLAVES = ("dueño", "duenio", "dueno", "preferencias", "animo", "ánimo", "tema", "guardar", "recordar", "motivo")
+_CLAVES = ("dueño", "duenio", "dueno", "preferencias", "animo", "ánimo", "tema", "guardar", "recordar", "motivo", "gente", "metas", "corregir")
 _LINEA = re.compile(r"^\s*[-*]?\s*`?(?P<k>" + "|".join(_CLAVES) + r")`?\s*:\s*(?P<v>.+?)\s*$", re.I)
 
 
@@ -62,7 +68,13 @@ def guardar(hechos: list[tuple[str, str]], nombres_de_proyectos: list[str]) -> i
     nuevos = 0
     for clave, texto in hechos:
         try:
-            if clave in ("dueño", "preferencias", "motivo"):
+            if clave == "corregir":
+                viejo, _, nuevo = texto.partition("|")
+                viejo, nuevo = viejo.strip(), nuevo.strip()
+                if len(viejo) >= 4 and nuevo and 1 <= global_memory.contar(viejo) <= 2:  # nunca un borrado masivo
+                    global_memory.forget(viejo)
+                    nuevos += global_memory.remember("dueño", nuevo, nombres_de_proyectos) == "guardado"
+            elif clave in ("dueño", "preferencias", "motivo", "gente", "metas"):
                 nuevos += global_memory.remember("dueño" if clave == "motivo" else clave, texto,
                                                  nombres_de_proyectos) == "guardado"
             elif clave in ("animo", "tema"):
@@ -91,7 +103,7 @@ async def extraer(turnos: list[tuple[str, str]]) -> str:
     if not dialogo:
         return ""
     ahora = datetime.now()
-    sabido = global_memory.search("")[:900]  # lo que ya se sabe, para no repetirlo ni contradecirlo
+    sabido = global_memory.relevante(dialogo, 1800)  # lo que ya se sabe, para no repetirlo ni contradecirlo
     prompt = (f"Fecha y hora de ahora: {ahora:%Y-%m-%d %H:%M} ({ahora:%A}).\n\nYa se sabe:\n{sabido}\n\n"
               f"Charla:\n{dialogo}\n\nLo que vale guardar:")
     texto = ""

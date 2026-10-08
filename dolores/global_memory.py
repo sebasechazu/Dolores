@@ -26,10 +26,12 @@ if not PATH.exists() and _LEGACY.exists() and not os.getenv("DOLORES_MEMORY"):
 SECTIONS = {
     "dueño": "Sobre el dueño",
     "preferencias": "Preferencias del usuario",
+    "gente": "Gente cercana al dueño",
+    "metas": "Metas y planes del dueño",
     "lecciones": "Lecciones técnicas",
     "ejecutor": "Cómo trabajar con MiniMax",
 }
-MAX_PER_SECTION = 40  # el modo asistente aprende del dueño con el tiempo: más lugar para lo suyo
+MAX_PER_SECTION = 120  # el modo asistente aprende del dueño con el tiempo: lugar de sobra para lo suyo
 MAX_CHARS = 200
 _PATHLIKE = re.compile(r"(?:[A-Za-z]:[\\/]|(?:^|\s)[.~]?/[\w.-]+/|\\\\)")
 _lock = threading.Lock()
@@ -69,6 +71,16 @@ def _norm(text: str) -> str:
     return re.sub(r"\W+", " ", text.replace("\0", "ñ")).strip()
 
 
+def _tokens(text: str) -> set[str]:
+    return {w for w in _norm(text).split() if len(w) >= 4}
+
+
+def _parecido(a: str, b: str) -> bool:
+    """Casi el mismo recuerdo con otras palabras ("tiene un perro, Tango" / "su perro se llama Tango")."""
+    ta, tb = _tokens(a), _tokens(b)
+    return len(ta) >= 3 and len(tb) >= 3 and len(ta & tb) / len(ta | tb) >= 0.8
+
+
 def remember(section: str, text: str, project_names: list[str] | None = None) -> str:
     if section not in SECTIONS:
         raise GlobalMemoryError(f"Sección inválida: {section}. Opciones: {', '.join(SECTIONS)}")
@@ -84,7 +96,8 @@ def remember(section: str, text: str, project_names: list[str] | None = None) ->
             raise GlobalMemoryError(f"Menciona el proyecto '{name}': va en su agents.md, no en la memoria global.")
     with _lock:
         data = _load()
-        if any(_norm(text) == _norm(item.split(" · ", 1)[-1]) for item in data[section]):
+        if any(_norm(text) == _norm(item.split(" · ", 1)[-1]) or _parecido(text, item.split(" · ", 1)[-1])
+               for item in data[section]):
             return "ya lo sabía"
         data[section].append(f"{date.today().isoformat()} · {text}")
         data[section] = data[section][-MAX_PER_SECTION:]  # los más viejos salen
@@ -131,3 +144,41 @@ def render() -> str:
     parts = [f"{SECTIONS[key]}:\n" + "\n".join(f"- {item}" for item in items)
              for key, items in data.items() if items]
     return "<global_memory>\n" + "\n\n".join(parts) + "\n</global_memory>"
+
+
+DEL_DUENIO = ("dueño", "preferencias", "gente", "metas")  # lo personal; las lecciones técnicas van aparte
+
+
+def contar(fragment: str) -> int:
+    """Cuántos recuerdos contienen el fragmento (para no corregir ni borrar a ciegas)."""
+    needle = _norm(fragment)
+    if not needle:
+        return 0
+    return sum(needle in _norm(item) for items in _load().values() for item in items)
+
+
+def relevante(consulta: str, tope: int = 2000) -> str:
+    """Lo que Dolores sabe del dueño, ordenado para que entre lo que importa ahora: primero lo que comparte palabras
+    con lo que se está hablando, después lo más reciente. Cortar la memoria entera por largo dejaba afuera justo lo
+    último aprendido. '' si no hay nada."""
+    data = _load()
+    q = _tokens(consulta or "")
+    filas = []
+    for orden, (key, item) in enumerate((k, i) for k in DEL_DUENIO for i in data.get(k, [])):
+        fecha, _, texto = item.partition(" · ") if " · " in item else ("", "", item)
+        filas.append((-len(q & _tokens(texto)), fecha, -orden, key, texto))
+    # menos coincidencias = peor; dentro del mismo puntaje, lo más reciente primero
+    filas.sort(key=lambda f: (f[0], _invertir(f[1]), f[2]))
+    salida, usado = [], 0
+    for _p, _f, _o, key, texto in filas:
+        linea = f"- ({SECTIONS[key]}) {texto}"
+        if usado + len(linea) + 1 > tope:
+            break
+        salida.append(linea)
+        usado += len(linea) + 1
+    return "\n".join(salida)
+
+
+def _invertir(fecha: str) -> tuple:
+    """Para ordenar fechas de más nueva a más vieja con sort ascendente."""
+    return tuple(-ord(c) for c in fecha)

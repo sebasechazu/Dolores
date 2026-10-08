@@ -249,6 +249,10 @@ async def _restart() -> None:
     await asyncio.sleep(max(0.0, _state()["clock"].until - time.monotonic()) + 0.5)
     await ui_state("restarting")  # el navegador cierra el micrófono, muestra el estado y recarga al volver
     await asyncio.sleep(0.3)  # que el aviso salga antes de cortar el proceso
+    try:  # lo que quedó sin repasar de la charla se guarda antes de cortar
+        await asyncio.wait_for(_aprender_ahora(), timeout=20)
+    except Exception:  # noqa: BLE001 — aprender es un extra
+        pass
     os._exit(selfmod.RESTART_CODE)
 
 
@@ -527,7 +531,7 @@ async def _responder_charla(texto: str, speak: bool) -> str:
     enviado = ""
     try:
         if modo:  # solo lo que sabe del dueño y su diario reciente: más barato que el resumen del proyecto
-            contexto = f"{charla.contexto_modo_charla()}\n\n{diario.resumen_reciente()}".strip()
+            contexto = f"{charla.contexto_modo_charla(texto)}\n\n{diario.resumen_reciente()}".strip()
         else:
             contexto = charla.contexto_proyecto(_active())  # resumen liviano: MiniMax no tiene el proyecto
             if doc := _contexto_documentos(texto, MAX_CONTEXTO_DOC_CHARLA):  # y los fragmentos del documento que vienen al caso
@@ -1020,6 +1024,12 @@ async def on_chat_end() -> None:
     state = cl.user_session.get("state") or {}
     if vigia := state.get("vigia"):
         vigia.cancel()
+    if state.get("por_aprender"):  # lo que quedó sin repasar de la charla no se pierde al cerrar
+        try:
+            turnos, state["por_aprender"] = list(state["por_aprender"]), []
+            await asyncio.wait_for(aprender.aprender(turnos, list(registry.all())), timeout=25)
+        except Exception as e:  # noqa: BLE001
+            print(f"[aprender] al cerrar: {type(e).__name__}: {e}", flush=True)
     for thread in state.get("threads", {}).values():
         if thread.brain_asist:
             await thread.brain_asist.close()

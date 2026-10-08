@@ -1378,3 +1378,28 @@ def _charla_curiosa():
     assert "POR QUÉ" in charla.ESTILO_MODO_CHARLA and "Arnold" in charla.ESTILO_MODO_CHARLA
     assert ("motivo", "Sebastián programa de noche porque se concentra mejor") in aprender.parsear(
         "motivo: Sebastián programa de noche porque se concentra mejor")
+
+
+@check("memoria del dueño: lo relevante y lo reciente entran primero, sin duplicados parecidos ni correcciones a ciegas")
+def _memoria_dueno():
+    import tempfile
+    from pathlib import Path
+    from dolores import aprender, global_memory as gm
+    original = gm.PATH
+    with tempfile.TemporaryDirectory() as d:
+        gm.PATH = Path(d) / "g.md"
+        try:
+            gm.remember("dueño", "Sebastián tiene un perro que se llama Tango")
+            assert gm.remember("dueño", "Su perro se llama Tango, tiene un perro") == "ya lo sabía"
+            gm.remember("gente", "Lucía es su hermana y vive en Rosario")
+            for i in range(30):
+                gm.remember("preferencias", f"le gusta el sabor número{i} de helado")
+            r = gm.relevante("hablemos de mi hermana Lucía", 400)
+            assert "Lucía" in r and len(r) <= 400, r
+            assert "número29" in gm.relevante("", 300), "sin consulta entra lo más reciente"
+            assert aprender.guardar([("corregir", "perro se llama Tango | El perro de Sebastián se llama Rocco")], []) == 1
+            assert gm.contar("Rocco") == 1 and gm.contar("Tango") == 0
+            assert aprender.guardar([("corregir", "helado | nada")], []) == 0, "muchas coincidencias: no se toca"
+            assert gm.contar("helado") == 30
+        finally:
+            gm.PATH = original
