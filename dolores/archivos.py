@@ -203,6 +203,22 @@ def buscar(proyecto: Project, patron: str, subruta: str = ".", glob: str = "", m
     return "\n".join([cabecera, *hallazgos])
 
 
+def _glob_a_regex(patron: str) -> re.Pattern:
+    """Un glob relativo ("**/*.py", "src/*.ts", "?.md") como expresión regular sobre rutas con "/". "**/" cruza carpetas
+    (o ninguna), "*" no cruza "/". Sin distinguir mayúsculas, como Windows."""
+    salida, i = "", 0
+    while i < len(patron):
+        if patron.startswith("**/", i):
+            salida, i = salida + "(?:.*/)?", i + 3
+        elif patron.startswith("**", i):
+            salida, i = salida + ".*", i + 2
+        else:
+            c = patron[i]
+            salida += "[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c)
+            i += 1
+    return re.compile(salida + r"\Z", re.I)
+
+
 def listar(proyecto: Project, patron: str = "**/*", maximo=MAX_LISTA) -> str:
     """Los archivos del proyecto que coinciden con un patrón glob ("**/*.py"), con ruta relativa."""
     patron = (patron or "**/*").strip().replace("\\", "/")
@@ -212,21 +228,27 @@ def listar(proyecto: Project, patron: str = "**/*", maximo=MAX_LISTA) -> str:
     encontrados: list[str] = []
     truncado = False
     try:
-        for ruta in sorted(proyecto.root.glob(patron)):
-            if not ruta.is_file():
-                continue
-            try:
-                partes = ruta.relative_to(proyecto.root).parts
-                ruta.resolve().relative_to(proyecto.root)  # un enlace simbólico que escape de la raíz no aparece
-            except ValueError:
-                continue
-            if _excluida(partes) or es_secreto(ruta):
-                continue
-            if len(encontrados) >= tope:
-                truncado = True
+        rx = _glob_a_regex(patron)
+        for carpeta, subdirs, nombres in os.walk(proyecto.root):
+            subdirs[:] = sorted(d for d in subdirs if d not in EXCLUIDAS)  # no se entra a .venv ni node_modules
+            for nombre in sorted(nombres):
+                ruta = Path(carpeta) / nombre
+                rel = ruta.relative_to(proyecto.root).as_posix()
+                if not rx.match(rel):
+                    continue
+                try:
+                    ruta.resolve().relative_to(proyecto.root)  # un enlace simbólico que escape de la raíz no aparece
+                except ValueError:
+                    continue
+                if es_secreto(ruta):
+                    continue
+                if len(encontrados) >= tope:
+                    truncado = True
+                    break
+                encontrados.append(rel)
+            if truncado:
                 break
-            encontrados.append("/".join(partes))
-    except (ValueError, OSError, NotImplementedError) as e:
+    except (ValueError, OSError, re.error) as e:
         return f"El patrón no sirve: {e}"
     if not encontrados:
         return f"No hay archivos que coincidan con «{patron}»."

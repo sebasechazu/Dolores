@@ -28,6 +28,7 @@ MAX_BYTES = 15 * 1024 * 1024
 MAX_DESCOMPRIMIDO = 120 * 1024 * 1024  # un .docx/.xlsx es un ZIP: pesaría esto abierto como máximo
 MAX_ENTRADAS_ZIP = 5000
 MAX_PAGINAS = 60  # páginas de un PDF de las que se extrae texto
+MAX_PIXELES_OCR = 40_000_000  # una página de PDF declarada enorme no se renderiza
 MAX_PAGINAS_OCR = 8  # páginas escaneadas que se leen con OCR (~1,5 s cada una)
 MAX_HOJAS, MAX_FILAS, MAX_COLUMNAS = 12, 300, 30
 MAX_CARACTERES = 60_000  # lo que se guarda por documento en la sesión
@@ -94,6 +95,9 @@ def _pdf(ruta: Path) -> tuple[str, int, list[str]]:
         for i in sin_texto[:MAX_PAGINAS_OCR]:
             pagina = pdf[i]
             try:
+                ancho, alto = pagina.get_size()
+                if ancho * alto * 4 > MAX_PIXELES_OCR:  # scale=2 multiplica por cuatro la superficie
+                    continue
                 imagen = pagina.render(scale=2).to_pil()  # ~144 ppp: alcanza para el OCR y no pesa
             finally:
                 pagina.close()

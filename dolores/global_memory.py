@@ -15,6 +15,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
+from .atomico import escribir_texto
 from .project_manager import DOLORES_HOME
 
 MEMORY_DIR = Path(__file__).resolve().parent.parent / "memoria"
@@ -56,11 +57,10 @@ def _load() -> dict[str, list[str]]:
 
 
 def _save(data: dict[str, list[str]]) -> None:
-    PATH.parent.mkdir(parents=True, exist_ok=True)
     out = ["# Memoria global de Dolores", "", "_Vale para todos los proyectos. Una línea por recuerdo._", ""]
     for key, title in SECTIONS.items():
         out += [f"## {title}", *[f"- {item}" for item in data[key]], ""]
-    PATH.write_text("\n".join(out), encoding="utf-8")
+    escribir_texto(PATH, "\n".join(out))
 
 
 def _norm(text: str) -> str:

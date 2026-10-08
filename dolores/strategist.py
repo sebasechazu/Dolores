@@ -553,8 +553,14 @@ class Brain:
             "el sistema anuncia el cambio."
         ), {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]})
         async def switch_project(args: dict) -> dict:
+            nombre = str(args.get("name", ""))
+            registro = ProjectRegistry()
+            ruta = Path(nombre).expanduser()
+            if ruta.is_absolute() and ruta.resolve() not in {Path(p).resolve() for p in registro.all().values()}:
+                # resolve() registraría (y le escribiría un agents.md a) cualquier carpeta: el cerebro solo elige del registro
+                return _result("Solo cambio a proyectos registrados, no a rutas. Registrados: " + ", ".join(registro.all()), True)
             try:
-                target = ProjectRegistry().resolve(str(args.get("name", "")))  # nunca rutas inventadas: solo el registro
+                target = registro.resolve(nombre)  # nunca rutas inventadas: solo el registro
             except ProjectError as e:
                 return _result(f"{e}. Registrados: {', '.join(ProjectRegistry().all())}", True)
             self.thread.switch_request = target
@@ -566,7 +572,7 @@ class Brain:
             "Pasá el nombre o una ruta absoluta. Al terminar este turno ese proyecto pasa a ser el activo. El armado del "
             "stack (Python, Angular, lo que sea) viene después: con un contrato para MiniMax, o con pc_ejecutar en su carpeta."
         ), {"type": "object", "properties": {"nombre": {"type": "string"}}, "required": ["nombre"]})
-        @self._gate("crear_proyecto")
+        @self._gate("crear_proyecto", si_contaminado=True)
         async def crear_proyecto(args: dict) -> dict:
             try:
                 nuevo, frase = await asyncio.to_thread(nuevo_proyecto.crear, ProjectRegistry(), str(args.get("nombre", "")))

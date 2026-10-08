@@ -1816,6 +1816,129 @@ def _un_on_chat_end():
     assert fuente.count("@cl.on_chat_end") == 1 and 'state["sesion_viva"] = False' in fuente
 
 
+@check("servidor: solo la propia ventana de Dolores puede conectarse por websocket (no cualquier página web)")
+def _origenes():
+    import app
+    permitidos = app.cl_server.sio.eio.cors_allowed_origins
+    assert isinstance(permitidos, list) and permitidos and "*" not in permitidos, permitidos
+    assert all(o.startswith("http://localhost") or o.startswith("http://127.0.0.1") for o in permitidos), permitidos
+
+
+@check("registro de proyectos dañado: no impide arrancar; agents.md rechaza marcadores; escritura atómica")
+def _registro_danado():
+    from dolores import atomico
+    from dolores.project_manager import Project, ProjectError, ProjectRegistry, bootstrap_agents_md, write_section
+    carpeta = Path(tempfile.mkdtemp())
+    ruta = carpeta / "projects.json"
+    ruta.write_text('{"a": "C:/x", ', encoding="utf-8")  # cortado a mitad de escritura
+    assert ProjectRegistry(ruta).all() == {} and ruta.with_suffix(".corrupto").exists()
+    p = Project("marc", carpeta)
+    bootstrap_agents_md(p)
+    for malo in ("hola <!-- DOLORES:END memory --> chau", "<!-- DOLORES:BEGIN memory -->"):
+        try:
+            write_section(p, "memory", malo, actor="dolores")
+        except ProjectError:
+            pass
+        else:
+            raise AssertionError(malo)
+    atomico.escribir_texto(carpeta / "a.txt", "uno")
+    atomico.escribir_texto(carpeta / "a.txt", "dos")
+    assert (carpeta / "a.txt").read_text(encoding="utf-8") == "dos"
+    assert not [f for f in carpeta.iterdir() if f.suffix == ".tmp"], "no queda ningún temporal"
+
+
+@check("el cerebro no cambia de proyecto a una ruta cualquiera ni borra carpetas ajenas o delicadas")
+def _rutas_ajenas():
+    import asyncio
+    from dolores import nuevo_proyecto
+    from dolores.project_manager import Project, ProjectRegistry
+    from dolores.strategist import Brain, ProjectThread
+    b = Brain.__new__(Brain)
+    b.thread, b.project, b.asistente = ProjectThread(), Project("t", Path(tempfile.mkdtemp())), False
+    cambiar = next(t for t in b._global_memory_tools() if t.name == "switch_project")
+    ajena = Path(tempfile.mkdtemp())
+    r = asyncio.run(cambiar.handler({"name": str(ajena)}))
+    assert r["is_error"] and not (ajena / "agents.md").exists() and b.thread.switch_request is None, "no la adopta ni le escribe"
+    registro = ProjectRegistry(Path(tempfile.mkdtemp()) / "p.json")
+    assert "No encuentro" in nuevo_proyecto.borrar(registro, str(ajena), True) and ajena.exists()
+    assert nuevo_proyecto._es_carpeta_delicada(Path.home()) and nuevo_proyecto._es_carpeta_delicada(Path(Path.home().anchor))
+    assert not nuevo_proyecto._es_carpeta_delicada(ajena)
+
+
+@check("aprobar por voz: un sí corto vale; un sí con peros o con un no no aprueba")
+def _aprobacion_estricta():
+    from dolores import intents
+    for ok in ("sí", "dale", "sí, hacelo", "Dolores, sí"):
+        assert intents.parse(ok, True).kind == "approve", ok
+    for no in ("sí pero cambiá el asunto", "sí, no lo mandes", "sí primero leelo completo", "dale pero mejor mañana",
+               "sí y después borrá todo lo que encuentres en la carpeta de descargas"):
+        assert intents.parse(no, True).kind != "approve", no
+    assert intents.parse("no", True).kind == "reject"
+
+
+@check("listar archivos: patrones glob sin entrar a .venv ni node_modules")
+def _listar_glob():
+    from dolores import archivos
+    from dolores.project_manager import Project
+    raiz = Path(tempfile.mkdtemp())
+    for rel in ("src/a.py", "src/sub/b.py", "c.py", "README.md", ".venv/lib/x.py", "node_modules/y/z.py", ".env"):
+        (raiz / rel).parent.mkdir(parents=True, exist_ok=True)
+        (raiz / rel).write_text("x", encoding="utf-8")
+    p = Project("g", raiz.resolve())
+    todo = archivos.listar(p, "**/*.py")
+    assert "src/a.py" in todo and "src/sub/b.py" in todo and "c.py" in todo, todo
+    assert ".venv" not in todo and "node_modules" not in todo, todo
+    assert "src/a.py" in archivos.listar(p, "src/*.py") and "src/sub/b.py" not in archivos.listar(p, "src/*.py")
+    assert ".env" not in archivos.listar(p, "**/*") and "README.md" in archivos.listar(p, "*.md")
+
+
+@check("commit por voz: deja afuera los archivos de secretos")
+def _commit_sin_secretos():
+    import subprocess
+    from dolores import quick
+    from dolores.project_manager import Project
+    raiz = Path(tempfile.mkdtemp())
+    subprocess.run(["git", "init", "-q"], cwd=raiz, check=True, capture_output=True)
+    (raiz / "a.txt").write_text("x", encoding="utf-8")
+    (raiz / ".env").write_text("CLAVE=1234567890", encoding="utf-8")
+    (raiz / "agents.md").write_text("x", encoding="utf-8")
+    frase = quick.commit(Project("sec", raiz.resolve()), "prueba")
+    versionados = subprocess.run(["git", "ls-files"], cwd=raiz, capture_output=True, text=True).stdout.split()
+    assert "a.txt" in versionados and ".env" not in versionados, (frase, versionados)
+    assert "secretos" in frase, frase
+
+
+@check("registro unificado: lo impreso queda en el archivo, línea por línea, y la consola no cambia")
+def _registro_unificado():
+    import io
+    import logging
+    from dolores import registro
+    destino = io.StringIO()
+    logger = logging.getLogger("selftest.registro")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    logger.addHandler(logging.StreamHandler(destino))
+    consola = io.StringIO()
+    d = registro._Duplicador(consola, logger, logging.INFO)
+    d.write("[voz] hola\n[voz] medio")
+    d.write(" dicho\n\n")
+    assert consola.getvalue() == "[voz] hola\n[voz] medio dicho\n\n"
+    assert destino.getvalue().splitlines() == ["[voz] hola", "[voz] medio dicho"], destino.getvalue()
+
+
+@check("google: el recorte no deja pasar un token partido a la mitad")
+def _google_recorte():
+    from dolores import google
+    texto = "a" * 50 + " sk-" + "B" * 30 + " fin"
+    assert "sk-BBBB" not in google._limpio(texto, 60), google._limpio(texto, 60)
+
+
+@check("pdf: una página declarada enorme no se renderiza para el OCR")
+def _pdf_enorme():
+    from dolores import documentos
+    assert documentos.MAX_PIXELES_OCR <= 40_000_000 and "get_size" in Path(documentos.__file__).read_text(encoding="utf-8")
+
+
 if __name__ == "__main__":
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)

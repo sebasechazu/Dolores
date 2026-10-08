@@ -17,22 +17,34 @@ import threading
 import time
 import traceback
 from collections import deque
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import chainlit as cl
 from chainlit import server as cl_server
 
 from dolores import (aprender, charla, chatlog, diario, documentos, briefing, filtro, google, intents, launcher, lowpower, nuevo_proyecto,
-                     notas, pantalla, quick, recordatorios, selfmod, semantica, temporizadores, usage, vision, vivo, voice, voice_id, web)
+                     notas, pantalla, quick, recordatorios, registro, selfmod, semantica, temporizadores, usage, vision, vivo, voice, voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
     Project, ProjectError, ProjectRegistry, load_last_project, repo_roots, save_last_project)
 from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, detalle_de, discard_sessions
 from dolores.turns import TurnAssembler
 
+if not os.getenv("DOLORES_NO_WARMUP"):  # (el autotest no toca el registro real)
+    registro.instalar()  # todo lo que se imprime como "[etiqueta] mensaje" queda también en ~/.dolores/dolores.log
+
 TURNO_CHAT_MAX = 24  # cuántos mensajes de charla recuerda la sesión (en memoria; al arrancar se retoma el diario del día)
 ENROLL_MIN_S = 3.0  # audio mínimo para enrolar la voz: el embedding de una frase corta es poco confiable
 VERIFY_MIN_S = 2.0  # con menos audio el embedding de voz es poco fiable: "Sí, dale" no se rechaza por corta
+
+
+# Chainlit deja cors_allowed_origins=[] en su socket.io, y en engine.io una lista vacía APAGA la validación: cualquier
+# página web que abras en el navegador podía conectarse por websocket a localhost:8000 y darle órdenes a Dolores (que
+# puede ejecutar comandos en la PC). Con una lista, el navegador solo puede conectar desde la propia ventana de Dolores.
+ORIGENES_PERMITIDOS = [o.strip() for o in os.getenv("DOLORES_ORIGENES", "http://localhost:8000,http://127.0.0.1:8000").split(",")
+                       if o.strip() and o.strip() != "*"] or ["http://localhost:8000"]
+cl_server.sio.eio.cors_allowed_origins = ORIGENES_PERMITIDOS
 
 
 @cl_server.app.middleware("http")
@@ -509,8 +521,15 @@ async def _vigia_recordatorios() -> None:
         try:
             if st.get("orb") not in ("thinking", "searching", "executing", "speaking"):
                 for d in recordatorios.reclamar_vencidos():
-                    async with st["lock"]:
-                        await say(f"Sebastián, recordatorio: {d['texto']}.", True)
+                    try:
+                        async with st["lock"]:
+                            await say(f"Sebastián, recordatorio: {d['texto']}.", True)
+                    except asyncio.CancelledError:
+                        recordatorios.crear(datetime.now() + timedelta(minutes=1), d["texto"])  # se cerró a mitad: no se pierde
+                        raise
+                    except Exception:  # noqa: BLE001 — reclamar ya lo marcó como hecho: si no se dijo, vuelve en un minuto
+                        recordatorios.crear(datetime.now() + timedelta(minutes=1), d["texto"])
+                        raise
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001 — el vigía no puede morir por un fallo suelto
@@ -657,6 +676,85 @@ async def _intent_local(intent: "intents.Intent", speak: bool):
     return _NO_MANEJADO
 
 
+async def _intent_proyectos(intent: "intents.Intent", project: Project | None, speak: bool):
+    """Comandos sobre proyectos y datos en vivo: cambiar, dónde estoy, listar, dólar/clima, buscar en internet, crear y
+    borrar proyectos. Devuelve _NO_MANEJADO si el intent no es de acá."""
+    if intent.kind == "switch":
+        try:
+            new = registry.resolve(intent.arg)
+        except ProjectError as e:
+            return await say(f"{e}. Decime el nombre registrado o la ruta absoluta.", speak)
+        return await _switch_to(new, speak)
+
+    if intent.kind == "where":
+        return await say(f"Estamos en {project.project_id}." if project else "No hay proyecto activo.", speak)
+
+    if intent.kind == "list":
+        names = ", ".join(registry.all()) or "ninguno"
+        return await say(f"Proyectos registrados: {names}.", speak)
+
+    if intent.kind == "live":  # dólar, clima, hora, GitHub: sin ninguna IA, derecho a la fuente
+        return await _dato_en_vivo(intent.arg, intent.extra, project, speak)
+
+    if intent.kind == "web_search":  # solo si el dueño lo pide: nunca busca sola en medio de una charla
+        consulta = intent.arg or _tema_de_la_charla()  # "buscalo en internet": el tema es el de lo último que dijo
+        if not consulta:
+            return await say("¿Qué querés que busque en internet?", speak)
+        return await _buscar_en_la_web(consulta, intent.motor, speak)
+
+    if intent.kind == "new_project":  # carpeta nueva (o una existente) + git + agents.md + registro, y queda activo
+        if not intent.arg:
+            return await say("¿Cómo se llama el proyecto? Decime: creá el proyecto llamado, y el nombre.", speak)
+        try:
+            nuevo, frase = await asyncio.to_thread(nuevo_proyecto.crear, registry, intent.arg)
+        except (ValueError, OSError) as e:
+            return await say(str(e) or "No pude crear el proyecto.", speak)
+        _activate(nuevo)
+        return await say(frase, speak)
+
+    if intent.kind == "delete_project":  # saca el proyecto del registro; con "y sus archivos", la carpeta va a la Papelera
+        frase = await asyncio.to_thread(nuevo_proyecto.borrar, registry, intent.arg, intent.extra == "disco")
+        if project and project.project_id not in registry.all():
+            _activate(registry.resolve("dolores"))  # se borró el activo: vuelve a Dolores
+        return await say(frase, speak)
+
+    return _NO_MANEJADO
+
+
+async def _intent_modos(intent: "intents.Intent", project: Project | None, speak: bool):
+    """Debug y bajo consumo. Devuelve _NO_MANEJADO si el intent no es de acá."""
+    if intent.kind == "debug_on":
+        st = _state()
+        if "debug_de" in st:
+            return await say("Ya estoy en modo debug.", speak)
+        origen = st.get("previo_asist") if (project and project.project_id == "dolores") else (
+            project.project_id if project else None)
+        st["debug_de"] = origen or ""
+        st.pop("previo_asist", None)
+        _set_modo(st, False)  # el debug es desarrollador: Claude planifica y MiniMax edita
+        _activate(registry.resolve("dolores"), recordar=False)
+        await ui_state(st.get("orb") or "idle")
+        return await say("Modo debug.", speak)
+
+    if intent.kind == "debug_off":
+        st = _state()
+        if "debug_de" not in st:
+            return await say("No estoy en modo debug.", speak)
+        origen = st.pop("debug_de")
+        if origen:
+            _activate(registry.resolve(origen))
+        await ui_state(st.get("orb") or "idle")
+        return await say("Debug apagado.", speak)
+
+    if intent.kind in ("lowpower_on", "lowpower_off"):
+        on = lowpower.set(intent.kind == "lowpower_on")
+        await discard_sessions(_state()["threads"])  # el próximo turno ya abre sesión con el modo nuevo
+        await ui_state(_state().get("orb") or "idle")  # el orbe se pinta con el modo, sin cortar la voz
+        return await say("Modo bajo consumo activado." if on else "Modo normal.", speak)
+
+    return _NO_MANEJADO
+
+
 async def handle(text: str, speak: bool) -> None:
     async with _state()["lock"]:  # voz y texto no se pisan
         _state()["agente"] = ""  # un comando o una frase fija no usa modelo: color neutro (también al escribir)
@@ -676,44 +774,8 @@ async def handle(text: str, speak: bool) -> None:
             except ProjectError:
                 intent = intents.Intent("chat", text)
 
-        if intent.kind == "switch":
-            try:
-                new = registry.resolve(intent.arg)
-            except ProjectError as e:
-                return await say(f"{e}. Decime el nombre registrado o la ruta absoluta.", speak)
-            return await _switch_to(new, speak)
-
-        if intent.kind == "where":
-            return await say(f"Estamos en {project.project_id}." if project else "No hay proyecto activo.", speak)
-
-        if intent.kind == "list":
-            names = ", ".join(registry.all()) or "ninguno"
-            return await say(f"Proyectos registrados: {names}.", speak)
-
-        if intent.kind == "live":  # dólar, clima, hora, GitHub: sin ninguna IA, derecho a la fuente
-            return await _dato_en_vivo(intent.arg, intent.extra, project, speak)
-
-        if intent.kind == "web_search":  # solo si el dueño lo pide: nunca busca sola en medio de una charla
-            consulta = intent.arg or _tema_de_la_charla()  # "buscalo en internet": el tema es el de lo último que dijo
-            if not consulta:
-                return await say("¿Qué querés que busque en internet?", speak)
-            return await _buscar_en_la_web(consulta, intent.motor, speak)
-
-        if intent.kind == "new_project":  # carpeta nueva (o una existente) + git + agents.md + registro, y queda activo
-            if not intent.arg:
-                return await say("¿Cómo se llama el proyecto? Decime: creá el proyecto llamado, y el nombre.", speak)
-            try:
-                nuevo, frase = await asyncio.to_thread(nuevo_proyecto.crear, registry, intent.arg)
-            except (ValueError, OSError) as e:
-                return await say(str(e) or "No pude crear el proyecto.", speak)
-            _activate(nuevo)
-            return await say(frase, speak)
-
-        if intent.kind == "delete_project":  # saca el proyecto del registro; con "y sus archivos", la carpeta va a la Papelera
-            frase = await asyncio.to_thread(nuevo_proyecto.borrar, registry, intent.arg, intent.extra == "disco")
-            if project and project.project_id not in registry.all():
-                _activate(registry.resolve("dolores"))  # se borró el activo: vuelve a Dolores
-            return await say(frase, speak)
+        if (hecho := await _intent_proyectos(intent, project, speak)) is not _NO_MANEJADO:
+            return hecho
 
         if (hecho := await _intent_local(intent, speak)) is not _NO_MANEJADO:
             return hecho
@@ -745,34 +807,8 @@ async def handle(text: str, speak: bool) -> None:
                 return await say(vista.error, speak)
             _state()["pantalla_ctx"] = vista.texto
 
-        if intent.kind == "debug_on":
-            st = _state()
-            if "debug_de" in st:
-                return await say("Ya estoy en modo debug.", speak)
-            origen = st.get("previo_asist") if (project and project.project_id == "dolores") else (
-                project.project_id if project else None)
-            st["debug_de"] = origen or ""
-            st.pop("previo_asist", None)
-            _set_modo(st, False)  # el debug es desarrollador: Claude planifica y MiniMax edita
-            _activate(registry.resolve("dolores"), recordar=False)
-            await ui_state(st.get("orb") or "idle")
-            return await say("Modo debug.", speak)
-
-        if intent.kind == "debug_off":
-            st = _state()
-            if "debug_de" not in st:
-                return await say("No estoy en modo debug.", speak)
-            origen = st.pop("debug_de")
-            if origen:
-                _activate(registry.resolve(origen))
-            await ui_state(st.get("orb") or "idle")
-            return await say("Debug apagado.", speak)
-
-        if intent.kind in ("lowpower_on", "lowpower_off"):
-            on = lowpower.set(intent.kind == "lowpower_on")
-            await discard_sessions(_state()["threads"])  # el próximo turno ya abre sesión con el modo nuevo
-            await ui_state(_state().get("orb") or "idle")  # el orbe se pinta con el modo, sin cortar la voz
-            return await say("Modo bajo consumo activado." if on else "Modo normal.", speak)
+        if (hecho := await _intent_modos(intent, project, speak)) is not _NO_MANEJADO:
+            return hecho
 
         # Modo asistente: "modo asistente" / "charlemos" lo enciende y pasa a Dolores
         # al proyecto dolores; "modo desarrollador" lo apaga. Mientras está encendido todo lo conversa MiniMax (barato),

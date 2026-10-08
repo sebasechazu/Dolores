@@ -10,10 +10,10 @@ import asyncio
 import re
 import subprocess
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Awaitable, Callable
 
-from . import selfmod
+from . import archivos, selfmod
 from .executor import CommandResult, run_check
 from .intents import strip_leading
 from .project_manager import Project, read_section
@@ -35,6 +35,15 @@ def _git(project: Project, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], cwd=project.root, capture_output=True, text=True, encoding="utf-8")
 
 
+def _quitar_secretos(project: Project) -> list[str]:
+    """Saca del commit los archivos de secretos (.env, claves) que `git add -A` acaba de sumar. Devuelve cuáles."""
+    r = _git(project, "diff", "--cached", "--name-only", "-z")
+    secretos = [f for f in r.stdout.split("\0") if f and archivos.es_secreto(Path(f))]
+    if secretos:
+        _git(project, "reset", "-q", "--", *secretos)
+    return secretos
+
+
 def commit(project: Project, message: str | None = None) -> str:
     """git add -A + commit en el proyecto. Devuelve la frase a decir. Nunca hace push."""
     status = _git(project, "status", "--porcelain")
@@ -44,17 +53,20 @@ def commit(project: Project, message: str | None = None) -> str:
     if not files:
         return "No hay nada para commitear."
     message = (message or f"Actualiza {_join(files)}").strip().rstrip(".")
+    aparte = ""
     if selfmod.is_self(project):
         selfmod.commit_all(message)
     else:
         _git(project, "add", "-A")
+        if secretos := _quitar_secretos(project):  # un commit por voz no puede meter una clave al historial
+            aparte = f" Dejé afuera {len(secretos)} archivo{'s' if len(secretos) > 1 else ''} de secretos."
         result = _git(project, "commit", "-q", "-m", message)
         if result.returncode != 0 and "identity" in (result.stderr or "").lower():  # git sin usuario configurado
             result = _git(project, "-c", "user.name=Dolores", "-c", "user.email=dolores@localhost",
                           "commit", "-q", "-m", message)
         if result.returncode != 0:
             return f"No pude commitear: {(result.stderr or result.stdout).strip().splitlines()[-1][:120]}"
-    return f"Commit hecho con {len(files)} archivo{'s' if len(files) > 1 else ''}: {message}."
+    return f"Commit hecho con {len(files)} archivo{'s' if len(files) > 1 else ''}: {message}.{aparte}"
 
 
 async def _commit_action(project: Project, text: str) -> str:

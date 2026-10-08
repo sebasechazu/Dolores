@@ -20,6 +20,7 @@ import asyncio
 import ipaddress
 import re
 import socket
+import time
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -28,6 +29,7 @@ import requests
 MAX_BYTES = 2_000_000
 TIMEOUT_S = 15
 MAX_REDIRECCIONES = 3
+TIEMPO_TOTAL_S = 30  # TIMEOUT_S es por lectura: un servidor que gotea bytes podía colgar la descarga
 MAX_TEXTO = 6000  # caracteres que se le dejan a la IA: una página larga se resume igual con el principio
 PUERTOS = (None, 80, 443)
 TIPOS = ("text/html", "application/xhtml", "text/plain")
@@ -75,6 +77,7 @@ def destino_publico(url: str) -> tuple[bool, str]:
 def _descargar(url: str) -> tuple[bytes, str, str]:
     """(contenido, tipo, dirección final). Lanza ValueError con una frase hablable."""
     sesion = requests.Session()
+    limite = time.monotonic() + TIEMPO_TOTAL_S
     sesion.trust_env = False  # sin proxies del entorno: la validación de arriba tiene que ser sobre lo que se conecta
     for _ in range(MAX_REDIRECCIONES + 1):
         ok, motivo = destino_publico(url)
@@ -98,6 +101,8 @@ def _descargar(url: str) -> tuple[bytes, str, str]:
                 raise ValueError("Esa dirección no es una página de texto: no la leo.")
             trozos, total = [], 0
             for trozo in r.iter_content(chunk_size=65536):
+                if time.monotonic() > limite:
+                    raise ValueError("La página tardó demasiado en responder.")
                 total += len(trozo)
                 if total > MAX_BYTES:
                     raise ValueError("La página es demasiado pesada para leerla.")

@@ -114,17 +114,39 @@ def crear(registry: ProjectRegistry, nombre: str, git: bool = True) -> tuple[Pro
     return project, f"{cabeza}{' ' + ' '.join(notas) if notas else ''}. Ya está activo."
 
 
+def _es_carpeta_delicada(raiz: Path) -> bool:
+    """La carpeta personal, una raíz de disco, o algo que contiene a Dolores o a la carpeta personal: nunca a la Papelera."""
+    try:
+        raiz = raiz.resolve()
+        casa, dolores = Path.home().resolve(), Path(__file__).resolve().parent.parent
+        return raiz == Path(raiz.anchor) or raiz == casa or casa.is_relative_to(raiz) or dolores.is_relative_to(raiz) \
+            or raiz.parent == casa and raiz.name.lower() in {"documents", "documentos", "desktop", "escritorio", "downloads",
+                                                              "descargas", "pictures", "imagenes", "onedrive", ".ssh", "appdata"}
+    except OSError:
+        return True
+
+
 def borrar(registry: ProjectRegistry, nombre: str, carpeta: bool = False) -> str:
     """Saca un proyecto del registro. Con `carpeta`, además manda su carpeta a la Papelera de Windows (recuperable).
 
     El proyecto 'dolores' (ella misma) no se borra. Devuelve la frase para decir."""
     query = (nombre or "").strip()
+    ruta = Path(query.strip("\"'")).expanduser() if query else None
+    if ruta is not None and ruta.is_absolute():  # resolve() adoptaría cualquier carpeta y después se podría mandar a la Papelera
+        try:
+            conocidas = {Path(p).resolve() for p in registry.all().values()}
+            if ruta.resolve() not in conocidas:
+                return f"No encuentro el proyecto {query}: solo borro proyectos registrados."
+        except OSError:
+            return f"No encuentro el proyecto {query}."
     try:
         project = registry.resolve(query)  # nombre exacto o difuso, o ruta; nunca otra cosa
     except Exception:  # noqa: BLE001 — ProjectError u OSError: Dolores solo dice que no lo encontró
         return f"No encuentro el proyecto {query or 'que decís'}."
     if project.project_id == "dolores" or project.root == Path(__file__).resolve().parent.parent:
         return "A mí misma no me borro."
+    if carpeta and _es_carpeta_delicada(project.root):
+        return f"No mando esa carpeta a la Papelera: es demasiado importante ({project.root.name}). Saco el proyecto a mano si querés."
     registry.unregister(project.project_id)
     if not carpeta:
         return f"Saqué {project.project_id} de mis proyectos. La carpeta sigue en el disco."

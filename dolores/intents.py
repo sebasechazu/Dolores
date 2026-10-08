@@ -147,6 +147,9 @@ _NEGADO = re.compile(r"\bno\b[^.,;!?]{0,25}\b(?:sal|sac|pas|vuelv|volv|pon|activ
 _YES = re.compile(r"^(?:s[ií]|dale|confirm[oa]|adelante|hacelo|hazlo|ejecutalo|ejecútalo|aprobado)\b", re.I)
 _LEELO = re.compile(r"^(?:leelo|leemelo|leeme\s+(?:todo|completo|el\s+(?:mensaje|comando|texto))|decime\s+todo|repetilo(?:\s+completo)?|completo)\b", re.I)
 _NO = re.compile(r"^(?:no|cancel[aá]|abort[aá]|par[aá]|rechazado)\b", re.I)
+# Una aprobación es corta y sin peros: "sí, pero cambiá el asunto" o "sí, no lo mandes" NO aprueban lo pendiente.
+_APROBACION_CON_PEROS = re.compile(r"\b(?:no|nunca|pero|aunque|excepto|menos|salvo|antes|primero|cambi\w*|mejor)\b", re.I)
+APROBACION_MAX_PALABRAS = 6
 # Enrolar la voz: se mira antes que todo lo demás para que no caiga en "chat".
 # Pisa el perfil guardado, así que exige "mi voz" explícito y que la orden abra la frase (a lo sumo tres
 # palabras antes): "sigamos con lo de grabar voz" o "creo que tengo que grabar mi voz mañana" no la disparan.
@@ -336,7 +339,7 @@ _SISTEMA_RE = [(a, re.compile(rf"^(?:{_REQUEST})(?:{p})$", re.I)) for a, p in _S
 def parse(text: str, pending_approval: bool) -> Intent:
     t = strip_leading(text)
     if pending_approval:
-        if _YES.match(t):
+        if _YES.match(t) and len(t.split()) <= APROBACION_MAX_PALABRAS and not _APROBACION_CON_PEROS.search(t):
             return Intent("approve")
         if _NO.match(t):
             return Intent("reject")

@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .atomico import escribir_texto
+
 DOLORES_HOME = Path(os.getenv("DOLORES_HOME", Path.home() / ".dolores"))
 REGISTRY_PATH = DOLORES_HOME / "projects.json"
 STATE_PATH = DOLORES_HOME / "state.json"  # último proyecto activo: sobrevive reinicios y F5
@@ -71,12 +73,28 @@ class ProjectRegistry:
     def __init__(self, path: Path = REGISTRY_PATH):
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._data: dict[str, str] = (
-            json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
-        )
+        self._data: dict[str, str] = self._leer()
+
+    def _leer(self) -> dict[str, str]:
+        """El registro del disco. Si está dañado (corte a mitad de escritura) se aparta como .corrupto y se parte de
+        cero: antes una sola llave de más impedía que Dolores arrancara."""
+        if not self.path.exists():
+            return {}
+        try:
+            datos = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(datos, dict):
+                return {str(k): str(v) for k, v in datos.items()}
+        except (OSError, ValueError):
+            pass
+        try:
+            self.path.replace(self.path.with_suffix(".corrupto"))
+        except OSError:
+            pass
+        print(f"[proyectos] {self.path.name} estaba dañado: lo aparté como .corrupto y arranco con el registro vacío", flush=True)
+        return {}
 
     def save(self) -> None:
-        self.path.write_text(json.dumps(self._data, indent=2, ensure_ascii=False), encoding="utf-8")
+        escribir_texto(self.path, json.dumps(self._data, indent=2, ensure_ascii=False))
 
     def all(self) -> dict[str, str]:
         return dict(self._data)
@@ -184,7 +202,7 @@ class ProjectRegistry:
 
 def save_last_project(project_id: str) -> None:
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    STATE_PATH.write_text(json.dumps({"last_project": project_id}), encoding="utf-8")
+    escribir_texto(STATE_PATH, json.dumps({"last_project": project_id}))
 
 
 def load_last_project() -> str | None:
@@ -202,7 +220,7 @@ _BLOCK = r"(<!-- DOLORES:BEGIN {name} -->\n)(.*?)(\n<!-- DOLORES:END {name} -->)
 def bootstrap_agents_md(project: Project) -> None:
     text = TEMPLATE_PATH.read_text(encoding="utf-8")
     text = re.sub(r"^project_id: .*$", f"project_id: {project.project_id}", text, count=1, flags=re.M)
-    project.agents_path.write_text(text, encoding="utf-8")
+    escribir_texto(project.agents_path, text)
 
 
 def read_agents_md(project: Project) -> str:
@@ -218,6 +236,8 @@ def write_section(project: Project, name: str, content: str, actor: str = "backe
     allowed = DOLORES_WRITABLE if actor == "dolores" else BACKEND_WRITABLE
     if name not in allowed:
         raise ProjectError(f"{actor} no puede escribir la sección '{name}'")
+    if "DOLORES:BEGIN" in content or "DOLORES:END" in content:  # un marcador adentro cerraría el bloque y rompería el archivo
+        raise ProjectError("El contenido no puede traer marcadores de sección (DOLORES:BEGIN / DOLORES:END)")
     text = read_agents_md(project)
     pattern = _BLOCK.format(name=re.escape(name))
     if not re.search(pattern, text, flags=re.S):
@@ -225,7 +245,7 @@ def write_section(project: Project, name: str, content: str, actor: str = "backe
     text = re.sub(pattern, lambda m: m.group(1) + content.strip() + m.group(3), text, count=1, flags=re.S)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     text = re.sub(r"^last_sync: .*$", f"last_sync: {stamp}", text, count=1, flags=re.M)
-    project.agents_path.write_text(text, encoding="utf-8")
+    escribir_texto(project.agents_path, text)
 
 
 def append_error(project: Project, contract_id: str, command: str, exit_code: int,
@@ -271,8 +291,7 @@ def next_contract_seq(project: Project) -> int:
     n = int(data.get(project.project_id, 0)) + 1
     data[project.project_id] = n
     try:
-        CONTRACT_SEQ_PATH.parent.mkdir(parents=True, exist_ok=True)
-        CONTRACT_SEQ_PATH.write_text(json.dumps(data), encoding="utf-8")
+        escribir_texto(CONTRACT_SEQ_PATH, json.dumps(data))
     except OSError:  # contar es un extra: sin disco, el número igual sube dentro de la sesión
         pass
     return n

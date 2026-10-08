@@ -202,7 +202,10 @@ def _debug_voz(audio: np.ndarray, text: str) -> None:
             w.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
         rms = float(np.sqrt((audio ** 2).mean()))
         pico = float(np.abs(audio).max())
-        with (_DEBUG_DIR / "voz.log").open("a", encoding="utf-8") as fh:
+        log = _DEBUG_DIR / "voz.log"
+        if log.exists() and log.stat().st_size > 1_000_000:  # transcripciones literales: no se guardan para siempre
+            log.replace(log.with_suffix(".log.1"))
+        with log.open("a", encoding="utf-8") as fh:
             fh.write(f"{time.strftime('%H:%M:%S')} {len(audio)/16000:.1f}s rms={rms:.5f} pico={pico:.5f} {text!r}\n")
     except OSError:  # diagnosticar la voz nunca puede romper la conversación
         pass

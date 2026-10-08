@@ -21,6 +21,7 @@ from email.mime.text import MIMEText
 from pathlib import Path
 
 from . import filtro, global_memory
+from .atomico import escribir_texto
 
 DIR = global_memory.MEMORY_DIR / "google"
 CREDENCIALES = DIR / "credentials.json"  # lo descargás de Google Cloud (ver GOOGLE.md)
@@ -55,8 +56,7 @@ def autorizar() -> None:
         raise GoogleError(f"Falta {CREDENCIALES}: bajalo de Google Cloud (ver GOOGLE.md).")
     flujo = InstalledAppFlow.from_client_secrets_file(str(CREDENCIALES), SCOPES)
     creds = flujo.run_local_server(port=0)
-    DIR.mkdir(parents=True, exist_ok=True)
-    TOKEN.write_text(creds.to_json(), encoding="utf-8")
+    escribir_texto(TOKEN, creds.to_json())
 
 
 def tiene_permiso(corto: str) -> bool:
@@ -80,7 +80,7 @@ def _servicio(nombre: str, version: str):
     if not creds.valid:
         if creds.expired and creds.refresh_token:
             creds.refresh(Request())
-            TOKEN.write_text(creds.to_json(), encoding="utf-8")
+            escribir_texto(TOKEN, creds.to_json())  # atómico: un corte a mitad de escritura perdía la autorización
         else:
             raise GoogleError("El permiso de Google venció. Corré google_auth.py de nuevo.")
     return build(nombre, version, credentials=creds, cache_discovery=False)
@@ -88,7 +88,8 @@ def _servicio(nombre: str, version: str):
 
 def _limpio(texto: object, tope: int = 300) -> str:
     """Texto de afuera sin invisibles, sin etiquetas propias y con lo sensible oculto."""
-    return filtro.revisar(" ".join(str(texto or "").split())[:tope]).texto
+    plano = " ".join(str(texto or "").split())[:tope * 4]  # tope generoso solo para no filtrar un mail gigante
+    return filtro.revisar(plano).texto[:tope]
 
 
 # ------------------------------------------------------------------ calendario
@@ -303,8 +304,7 @@ def _avisados() -> dict:
 
 def _guardar_avisados(datos: dict) -> None:
     try:
-        DIR.mkdir(parents=True, exist_ok=True)
-        AVISADOS.write_text(json.dumps(datos), encoding="utf-8")
+        escribir_texto(AVISADOS, json.dumps(datos))
     except OSError:
         pass
 

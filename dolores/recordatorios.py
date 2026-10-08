@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from . import global_memory
+from .atomico import escribir_texto
 
 PATH = global_memory.MEMORY_DIR / "recordatorios.json"
 _lock = threading.Lock()
@@ -153,8 +154,7 @@ def _cargar() -> list[dict]:
 
 
 def _guardar(datos: list[dict]) -> None:
-    PATH.parent.mkdir(parents=True, exist_ok=True)
-    PATH.write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
+    escribir_texto(PATH, json.dumps(datos, ensure_ascii=False, indent=1))
 
 
 def crear(cuando: datetime, texto: str) -> str:

@@ -241,7 +241,7 @@ def _cargar(proyecto: Project):
         vectores = np.load(carpeta / "vectores.npy")
         fragmentos = json.loads((carpeta / "fragmentos.json").read_text(encoding="utf-8"))
         return (meta, vectores, fragmentos) if len(fragmentos) == len(vectores) else None
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, EOFError):  # índice cortado a medias: se reconstruye
         return None
 
 
