@@ -200,6 +200,16 @@ class ProjectThread:
 
 
 SOLO_DEBUG = "Eso solo lo hago en modo debug. Decí: modo debug."  # autodiagnóstico, pendientes y mejoras de Dolores
+SOLO_DEBUG_EDITAR = ("Para editarme a mí misma tengo que estar en modo debug. Decí: modo debug. "
+                     "En modo asistente o desarrollador trabajo sobre otras cosas, no sobre mi código.")
+
+
+def toca_a_dolores(ruta: object) -> bool:
+    """True si la ruta cae dentro del código de Dolores (para impedir que se edite fuera del modo debug)."""
+    try:
+        return Path(str(ruta)).expanduser().resolve().is_relative_to(selfmod.DOLORES_ROOT)
+    except (OSError, ValueError):
+        return False
 
 
 def _result(text: str, error: bool = False) -> dict[str, Any]:
@@ -903,6 +913,8 @@ class Brain:
             "required": ["comando"]})
         @self._gate("pc_ejecutar", si_contaminado=True)
         async def pc_ejecutar(args: dict) -> dict:
+            if args.get("carpeta") and toca_a_dolores(args["carpeta"]) and not self.thread.modo_debug:
+                return _result(SOLO_DEBUG_EDITAR, True)  # un comando dentro de la carpeta de Dolores puede editarla
             ok, salida = await asyncio.to_thread(pc.correr, str(args.get("comando", "")), args.get("carpeta"),
                                                  args.get("segundos"))
             return _result(salida, not ok)
@@ -1059,6 +1071,8 @@ class Brain:
     def _memory_tool(self):
         @tool("write_memory", "Reemplaza el contenido de una sección de agents.md del proyecto activo.", MEMORY_SCHEMA)
         async def write_memory(args: dict) -> dict:
+            if selfmod.is_self(self.project) and not self.thread.modo_debug:  # el agents.md de Dolores es parte de su código
+                return _result(SOLO_DEBUG_EDITAR, True)
             try:
                 write_section(self.project, args["section"], args["content"], actor="dolores")
                 return _result("ok")
@@ -1074,6 +1088,8 @@ class Brain:
         async def issue_contract(args: dict) -> dict:
             if not all(k in args for k in CONTRACT_SCHEMA["required"]):
                 return _result(json.dumps({"INVALID_INPUT": args}, default=str), True)
+            if selfmod.is_self(self.project) and not self.thread.modo_debug:  # por seguridad, Dolores solo se edita en debug
+                return _result(SOLO_DEBUG_EDITAR, True)
             self.thread.attempts += 1
             if self.thread.attempts > MAX_ATTEMPTS:
                 return _result("attempt_limit_reached: detené el ciclo y consultá al humano.", True)
@@ -1098,6 +1114,8 @@ class Brain:
         return issue_contract
 
     async def _dispatch(self, contract: dict) -> ExecutionReport:
+        if selfmod.is_self(self.project) and not self.thread.modo_debug:  # también al aprobar: el modo puede haber cambiado
+            return ExecutionReport(contract["contract_id"], "rejected", SOLO_DEBUG_EDITAR)
         report = await execute_contract(contract, self.project)
         failure = report.first_failure
         if report.status != "ok":

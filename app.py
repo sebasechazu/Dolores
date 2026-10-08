@@ -28,7 +28,7 @@ from dolores import (aprender, charla, chatlog, diagnostico, diario, pendientes,
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
     Project, ProjectError, ProjectRegistry, load_last_project, repo_roots, save_last_project)
-from dolores.strategist import SOLO_DEBUG, BrainError, ProjectThread, UIHooks, brain_for, detalle_de, discard_sessions
+from dolores.strategist import SOLO_DEBUG, SOLO_DEBUG_EDITAR, BrainError, ProjectThread, UIHooks, brain_for, detalle_de, discard_sessions
 from dolores.turns import TurnAssembler
 
 if not os.getenv("DOLORES_NO_WARMUP"):  # (el autotest no toca el registro real)
@@ -820,6 +820,8 @@ async def handle(text: str, speak: bool) -> None:
             await _restart()
 
         if intent.kind == "undo":
+            if "debug_de" not in _state():  # deshacer una automejora es editar a Dolores: solo en modo debug
+                return await say(SOLO_DEBUG_EDITAR, speak)
             try:
                 undone = await asyncio.to_thread(selfmod.undo_last)
             except selfmod.SelfModError as e:

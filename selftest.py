@@ -2236,6 +2236,46 @@ def _solo_en_debug():
     assert "Solo en modo debug" in (Path(__file__).parent / "prompts" / "dolores_system.md").read_text(encoding="utf-8")
 
 
+@check("seguridad: Dolores solo se edita a sí misma en modo debug (contratos, agents.md, deshacer, comandos en su carpeta)")
+def _editarse_solo_en_debug():
+    import asyncio
+    from dolores import selfmod
+    from dolores.project_manager import Project
+    from dolores.strategist import SOLO_DEBUG_EDITAR, Brain, ProjectThread, UIHooks, toca_a_dolores
+
+    async def nada(*_a, **_k):
+        return None
+
+    contrato = {"objective": "x", "steps": ["a"], "files_allowed": ["dolores/executor.py"], "success_criteria": ["ok"],
+                "validate_commands": [], "risk": "low"}
+    propia = Project("dolores", selfmod.DOLORES_ROOT)
+    b = Brain.__new__(Brain)
+    b.thread, b.project, b.asistente, b.ui = ProjectThread(), propia, False, UIHooks(nada, nada, nada)
+    contratos = b._contract_tool()
+    memoria = b._memory_tool()
+    pc_tools = {t.name: t for t in b._pc_tools()}
+    # fuera de debug: todo rechazado, y sin dejar nada pendiente
+    r = asyncio.run(contratos.handler(dict(contrato)))
+    assert r["is_error"] and r["content"][0]["text"] == SOLO_DEBUG_EDITAR and b.thread.pending_contract is None
+    assert asyncio.run(memoria.handler({"section": "memory", "content": "- x"}))["is_error"]
+    assert asyncio.run(pc_tools["pc_ejecutar"].handler({"comando": "dir", "carpeta": str(selfmod.DOLORES_ROOT / "dolores")}))["is_error"]
+    rep = asyncio.run(b._dispatch({**contrato, "contract_id": "C-9999"}))
+    assert rep.status == "rejected" and "modo debug" in rep.executor_summary
+    assert toca_a_dolores(selfmod.DOLORES_ROOT / "app.py") and not toca_a_dolores(tempfile.mkdtemp())
+    # en debug: el contrato sobre Dolores sigue su camino (toca un archivo de seguridad: queda esperando el sí)
+    b.thread.modo_debug = True
+    r = asyncio.run(contratos.handler(dict(contrato)))
+    assert "pending_human_approval" in r["content"][0]["text"] and b.thread.pending_contract
+    # otros proyectos no cambian: en modo programación se trabaja sobre el código del proyecto activo
+    b.thread, b.project = ProjectThread(), Project("otro", Path(tempfile.mkdtemp()))
+    b.thread.modo_asistente = True  # (así el contrato queda pendiente y no se ejecuta nada en la prueba)
+    r = asyncio.run(contratos.handler(dict(contrato)))
+    assert "pending_human_approval" in r["content"][0]["text"] and b.thread.pending_contract
+    app_src = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    deshacer = app_src[app_src.index('if intent.kind == "undo"'):]
+    assert deshacer.index("SOLO_DEBUG_EDITAR") < deshacer.index("selfmod.undo_last")
+
+
 if __name__ == "__main__":
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)
