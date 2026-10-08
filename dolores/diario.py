@@ -105,3 +105,18 @@ def resumen_reciente(dias: int = 2, tope: int = 700) -> str:
     if not partes:
         return ""
     return ("Diario reciente de Sebastián:\n" + "\n".join(partes))[:tope]
+
+
+def ultimos_turnos(n: int = 12, dia: date | None = None) -> list[tuple[str, str]]:
+    """Los últimos n turnos de la transcripción del día como (rol, texto): al recargar la página o reiniciar,
+    la charla sigue donde quedó en vez de empezar sin memoria. [] si no hay nada."""
+    try:
+        lineas = (CHARLAS_DIR / f"{_dia(dia)}.txt").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    turnos: list[tuple[str, str]] = []
+    for linea in lineas[-n:]:
+        m = re.match(r"^\d{2}:\d{2} (Dolores|Sebastián): (.+)$", linea)
+        if m:
+            turnos.append(("dolores" if m.group(1) == "Dolores" else "sebas", m.group(2)))
+    return turnos

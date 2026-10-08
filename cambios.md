@@ -3,8 +3,8 @@
 Lista de mejoras para aplicar mas adelante.
 
 
-## 1. Asistente completo
-Que Dolores no sea solo para codigo: que pueda investigar y evaluar opciones como un asistente general.
+## ~~1. Asistente completo~~ (hecho)
+~~Que Dolores no sea solo para codigo: que pueda investigar y evaluar opciones como un asistente general.~~
 
 ## 2. Mejora en la conversacion
 Mejorar fluidez y memoria/contexto de la charla (tono a definir).

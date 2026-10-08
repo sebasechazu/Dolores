@@ -52,7 +52,7 @@ ESTILO_MODO_CHARLA = (
     "cualquier tema, no solo de código: comida, viajes, plata, salud, estudio, trabajo, relaciones, ideas, planes. "
     "Cuando te pregunte algo, contestá de verdad: dá tu opinión, pesá pros y contras, decí cuál te parece mejor y por "
     "qué, y si no sabés algo decilo en vez de inventarlo. Nunca inventes datos, cifras ni hechos que no sabés; si te "
-    "falta información, preguntá. Conversá con naturalidad: reaccioná a lo que dice, y de vez en cuando hacé UNA "
+    "falta información, preguntá. Conversá con naturalidad: reaccioná a lo que dice, acordate de lo que se habló antes en la charla y retomalo cuando venga al caso (\"como me contabas…\") sin repetirte, y de vez en cuando hacé UNA "
     "pregunta corta para conocerlo mejor (su vida, su gente, lo que le gusta, cómo piensa). Usá lo que ya sabés de él "
     "(la memoria global) con naturalidad, sin recitarla. Nunca inventes datos sobre él. "
     "No digas que sos Claude."
@@ -60,6 +60,7 @@ ESTILO_MODO_CHARLA = (
 ESCALAR = "ESCALAR"  # lo que MiniMax contesta cuando el pedido necesita al cerebro (código, archivos, datos que no tiene)
 MAX_CONTEXTO = (("profile", 1500), ("directive", 400), ("handoff", 400))  # caracteres por sección del agents.md
 MAX_MEMORIA = 700
+MAX_HISTORIAL = 20  # mensajes de la charla que MiniMax ve en cada turno (cada llamada arranca sin memoria)
 MAX_MEMORIA_CHARLA = 1600  # el modo asistente vive de lo que sabe del dueño: más lugar que el resumen común
 
 # Pedidos de trabajo sobre el código: van directo al cerebro, sin gastar una llamada a MiniMax para que escale.
@@ -267,7 +268,8 @@ def contexto_modo_charla() -> str:
 
 def _prompt(texto: str, historial: list[tuple[str, str]], contexto: str = "", modo_charla: bool = False) -> str:
     """El turno con la charla reciente y el contexto: cada llamada a MiniMax arranca sin memoria."""
-    previo = [f"{'Dolores' if rol == 'dolores' else 'Sebastián'}: {dicho}" for rol, dicho in list(historial or [])[-6:]]
+    previo = [f"{'Dolores' if rol == 'dolores' else 'Sebastián'}: {dicho[:400]}"
+              for rol, dicho in list(historial or [])[-MAX_HISTORIAL:]]
     reciente = "Charla reciente:\n" + "\n".join(previo) + "\n\n" if previo else ""
     if modo_charla:
         saber = f"Lo que ya sabés de Sebastián (no lo recites):\n{contexto}\n\n" if contexto else ""

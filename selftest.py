@@ -1348,3 +1348,25 @@ def _debug_intents():
     for dicho in ("Reanudá las funciones motoras", "salí del modo debug"):
         assert intents.parse(dicho, False).kind == "debug_off", dicho
     assert intents.parse("reiniciate", False).kind == "restart"
+
+
+@check("charla: la sesión retoma los últimos turnos del día y MiniMax ve una charla más larga")
+def _charla_memoria():
+    import tempfile
+    from datetime import datetime
+    from pathlib import Path
+    from dolores import charla, diario
+    original = diario.CHARLAS_DIR
+    with tempfile.TemporaryDirectory() as d:
+        diario.CHARLAS_DIR = Path(d)
+        try:
+            for i in range(15):
+                diario.registrar_turno("sebas" if i % 2 == 0 else "dolores", f"mensaje {i}", datetime.now())
+            turnos = diario.ultimos_turnos(12)
+            assert len(turnos) == 12 and turnos[-1] == ("sebas", "mensaje 14") and turnos[0][1] == "mensaje 3", turnos
+            assert diario.ultimos_turnos(5, dia=datetime(2000, 1, 1).date()) == []
+        finally:
+            diario.CHARLAS_DIR = original
+    historial = [("sebas", f"mensaje {i}") for i in range(30)]
+    p = charla._prompt("hola", historial, "", modo_charla=True)
+    assert "mensaje 29" in p and "mensaje 10" in p and "mensaje 9" not in p

@@ -30,7 +30,7 @@ from dolores.project_manager import (
 from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, discard_sessions
 from dolores.turns import TurnAssembler
 
-TURNO_CHAT_MAX = 6  # cuántos mensajes de charla recuerda la sesión (historial corto, en memoria)
+TURNO_CHAT_MAX = 24  # cuántos mensajes de charla recuerda la sesión (en memoria; al arrancar se retoma el diario del día)
 ENROLL_MIN_S = 3.0  # audio mínimo para enrolar la voz: el embedding de una frase corta es poco confiable
 VERIFY_MIN_S = 2.0  # con menos audio el embedding de voz es poco fiable: "Sí, dale" no se rechaza por corta
 
@@ -846,6 +846,7 @@ async def start() -> None:
         pass
     if project:
         _activate(project)
+    _historial_charla().extend(diario.ultimos_turnos(12))  # una recarga o un reinicio no borran la charla de hoy
     if _PROCESO["asistente"] and project and project.project_id != "dolores":
         _state()["previo_asist"] = project.project_id  # al pasar a desarrollador vuelve a este proyecto
         _activate(registry.resolve("dolores"), recordar=False)
