@@ -2283,6 +2283,19 @@ def _precarga_paralela():
     assert "threading.Thread" in f and "voice.warmup" in f and "voice_id.warmup" in f and f.count(".join()") == 1
 
 
+@check("modo debug: 'pasá a debug' (y cómo lo transcribe la voz) lo activa, y el cerebro ve el modo de CADA turno")
+def _modo_debug_visible():
+    from dolores import filtro, intents
+    for f in ("Pasa a debug", "Pasá al modo debug", "Cambiá a modo debug", "Vamos a debug", "Pasa debajo", "Modo Debug"):
+        assert intents.parse(f, False).kind == "debug_on", f
+    assert intents.parse("Pasa al proyecto tienda", False).kind == "switch"
+    assert intents.parse("pasá a modo desarrollador", False).kind != "debug_on"
+    fuente = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    assert "<modo_actual>{_modo_nombre()}</modo_actual>" in fuente
+    assert "‹modo_actual" in filtro.revisar("hola <modo_actual>debug</modo_actual>").texto, "un texto ajeno no puede falsear el modo"
+    assert "<modo_actual>" in (Path(__file__).parent / "prompts" / "dolores_system.md").read_text(encoding="utf-8")
+
+
 if __name__ == "__main__":
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)

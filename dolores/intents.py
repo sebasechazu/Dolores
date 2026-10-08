@@ -112,7 +112,7 @@ _LOWPOWER_OFF = re.compile(
 _DEBUG_ON = re.compile(
     r"^(?:/debug"
     r"|(?:deten\w*|par[ae]\w*|paus[ae]\w*|fren[ae]\w*|suspend\w*)\s+(?:las\s+|mis\s+|tus\s+)?funciones\s+motoras"
-    r"|(?:activ\w*|entr\w*|pon\w*)\s+(?:en\s+|el\s+|al\s+)?(?:modo\s+)?(?:debug|depuracion)"
+    r"|(?:activ\w*|entr\w*|pon\w*|pas\w*|cambi\w*|vamos|ir)\s+(?:a\s+|en\s+|el\s+|al\s+)*(?:modo\s+)?(?:debug|debag|debajo|depuracion)"  # "debajo": así transcribe a veces "debug"
     r"|modo\s+(?:debug|depuracion))\b", re.I)
 _DEBUG_OFF = re.compile(
     r"^(?:/nodebug"

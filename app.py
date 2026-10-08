@@ -949,6 +949,9 @@ async def handle(text: str, speak: bool) -> None:
                 text = f'<project_switched from="{switched}"/>\n{text}'
             if thread.modo_asistente:
                 text = f"{charla.AVISO_MODO_ASISTENTE}\n{text}"
+            # El modo cambia por voz y el cerebro conserva la charla de antes: sin esto creía seguir en "desarrollador" y
+            # pedía pasar a debug estando en debug. El modo de este turno va siempre, y manda sobre lo que recuerde.
+            text = f"<modo_actual>{_modo_nombre()}</modo_actual>\n{text}"
             if intent.kind == "pantalla" and (ctx := _state().pop("pantalla_ctx", "")):
                 text = f"<pantalla_leida>\n{ctx}\n</pantalla_leida>\n{text}"
                 thread.contaminado = True  # lo que dice la pantalla lo escribió alguien más
