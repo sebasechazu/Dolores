@@ -1,4 +1,4 @@
-"""El diario del modo charla (dolores/diario.py): lo personal de Sebastián, en archivos legibles.
+"""El diario del modo asistente (dolores/diario.py): lo personal de Sebastián, en archivos legibles.
 
 Dos archivos por día, en memoria/ (que git ignora: es privado y no sale de la PC):
   memoria/charlas/AAAA-MM-DD.txt  la charla tal cual, turno por turno (se agrega, nunca se reescribe);

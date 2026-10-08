@@ -1279,3 +1279,28 @@ def _commit():
 if __name__ == "__main__":
     print(f"\n{'FALLARON: ' + ', '.join(FAILURES) if FAILURES else 'Todo en orden.'}")
     sys.exit(1 if FAILURES else 0)
+
+
+@check("modo asistente: toda acción de la PC queda pendiente hasta el sí del dueño")
+def _asistente_confirma():
+    import asyncio
+    from dolores.strategist import Brain, ProjectThread
+    b = Brain.__new__(Brain)
+    b.thread = ProjectThread()
+    hechos = []
+
+    @b._gate("pc_ejecutar")
+    async def hacer(args):
+        hechos.append(args)
+        return {"content": [{"type": "text", "text": "ok"}], "is_error": False}
+
+    asyncio.run(hacer({"comando": "dir"}))
+    assert hechos == [{"comando": "dir"}], "fuera del modo asistente actúa como siempre"
+    b.thread.modo_asistente = True
+    r = asyncio.run(hacer({"comando": "del x"}))
+    assert hechos == [{"comando": "dir"}] and "pending_human_approval" in r["content"][0]["text"], "no debe ejecutar sin el sí"
+    assert b.thread.pending_accion and b.thread.pending_accion["nombre"] == "pc_ejecutar"
+    from dolores import intents, charla
+    assert intents.parse("sí", pending_approval=True).kind == "approve"
+    assert intents.parse("no", pending_approval=True).kind == "reject"
+    assert charla.escalada("ESCALAR") and "ESCALAR" in charla.ESTILO_MODO_CHARLA

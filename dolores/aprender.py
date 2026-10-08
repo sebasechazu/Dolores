@@ -1,6 +1,6 @@
 """Aprender del dueño mientras charlan (dolores/aprender.py).
 
-En el modo charla, cada pocos turnos (o enseguida, si pidió que guarde algo) una llamada corta a MiniMax, sin
+En el modo asistente, cada pocos turnos (o enseguida, si pidió que guarde algo) una llamada corta a MiniMax, sin
 herramientas, repasa lo último que se habló y saca:
   - hechos DURADEROS de Sebastián (quién es, su gente, su trabajo, gustos, cómo le gusta que le hablen) -> memoria global;
   - su estado de ánimo, los temas de los que hablaron y lo que pidió guardar -> el diario del día (dolores/diario.py);

@@ -185,6 +185,8 @@ class ProjectThread:
     contract_seq: int = 0
     attempts: int = 0
     pending_contract: dict | None = None
+    pending_accion: dict | None = None  # modo asistente: acción de la PC esperando el "sí" del dueño (nombre, args, ejecutar)
+    modo_asistente: bool = False  # lo fija app.py en cada turno: en este modo nada se hace sin confirmar por voz
     brain: "Brain | None" = None
     switch_request: Project | None = None  # lo ejecuta la app al terminar el turno
     restart_request: bool = False  # ídem: la app reinicia cuando Dolores termina de hablar
@@ -214,15 +216,39 @@ class Brain:
 
     async def approve_pending(self, approved: bool, ui: UIHooks) -> str:
         contract, self.thread.pending_contract = self.thread.pending_contract, None
-        if not contract:
+        accion, self.thread.pending_accion = self.thread.pending_accion, None
+        if not contract and not accion:
             return ""
         self.ui = ui
-        if approved:
-            report = await self._dispatch(contract)
-            note = f"<backend_event>El humano APROBÓ {contract['contract_id']}. Reporte: {report.for_strategist()}</backend_event>"
-        else:
-            note = f"<backend_event>El humano RECHAZÓ {contract['contract_id']}. No lo ejecutes.</backend_event>"
-        return await self._submit(note, ui)
+        notas = []
+        if contract:
+            if approved:
+                report = await self._dispatch(contract)
+                notas.append(f"El humano APROBÓ {contract['contract_id']}. Reporte: {report.for_strategist()}")
+            else:
+                notas.append(f"El humano RECHAZÓ {contract['contract_id']}. No lo ejecutes.")
+        if accion:
+            if approved:
+                r = await accion["ejecutar"](accion["args"])
+                salida = "".join(b.get("text", "") for b in r.get("content", []))
+                notas.append(f"El humano APROBÓ {accion['nombre']}. Resultado{' (ERROR)' if r.get('is_error') else ''}: {salida}")
+            else:
+                notas.append(f"El humano RECHAZÓ {accion['nombre']}. No lo hagas.")
+        return await self._submit("".join(f"<backend_event>{n}</backend_event>" for n in notas), ui)
+
+    def _gate(self, nombre: str):
+        """Modo asistente: la herramienta no actúa, queda pendiente hasta que el dueño diga "sí" por voz."""
+        def deco(fn):
+            async def envuelta(args: dict) -> dict:
+                if not self.thread.modo_asistente:
+                    return await fn(args)
+                self.thread.pending_accion = {"nombre": nombre, "args": dict(args), "ejecutar": fn}
+                return _result(
+                    f"pending_human_approval: {nombre} {json.dumps(args, ensure_ascii=False, default=str)[:300]} NO se hizo. "
+                    "Decile al dueño en UNA frase qué vas a hacer y preguntale si lo hacés. No llames a nada más: "
+                    "esperá su respuesta. Si dice sí, el sistema lo ejecuta y te avisa el resultado.")
+            return envuelta
+        return deco
 
     async def close(self) -> None:
         await self.jobs.put(None)
@@ -429,6 +455,7 @@ class Brain:
             "Pasá el nombre o una ruta absoluta. Al terminar este turno ese proyecto pasa a ser el activo. El armado del "
             "stack (Python, Angular, lo que sea) viene después: con un contrato para MiniMax, o con pc_ejecutar en su carpeta."
         ), {"type": "object", "properties": {"nombre": {"type": "string"}}, "required": ["nombre"]})
+        @self._gate("crear_proyecto")
         async def crear_proyecto(args: dict) -> dict:
             try:
                 nuevo, frase = await asyncio.to_thread(nuevo_proyecto.crear, ProjectRegistry(), str(args.get("nombre", "")))
@@ -442,6 +469,7 @@ class Brain:
             "(recuperable). Usá carpeta=true solo si el dueño pidió borrar también los archivos. A 'dolores' no se la borra."
         ), {"type": "object", "properties": {"nombre": {"type": "string"}, "carpeta": {"type": "boolean"}},
             "required": ["nombre"]})
+        @self._gate("borrar_proyecto")
         async def borrar_proyecto(args: dict) -> dict:
             frase = await asyncio.to_thread(nuevo_proyecto.borrar, ProjectRegistry(), str(args.get("nombre", "")),
                                             bool(args.get("carpeta")))
@@ -462,6 +490,7 @@ class Brain:
             "Usalo cuando el usuario pide commitear o guardar los cambios. Nunca hace push."
         ), {"type": "object", "properties": {"message": {"type": "string", "description": "Mensaje breve en español."}},
             "required": ["message"]})
+        @self._gate("git_commit")
         async def git_commit(args: dict) -> dict:
             return _result(await asyncio.to_thread(quick.commit, self.project, str(args.get("message") or "") or None))
 
@@ -469,6 +498,7 @@ class Brain:
             "Reinicia a Dolores para aplicar automejoras ya aceptadas. Usalo cuando el usuario pide "
             "reiniciar o aplicar los cambios, con las palabras que sea. Avisá en una frase y listo."
         ), {"type": "object", "properties": {}})
+        @self._gate("restart_self")
         async def restart_self(args: dict) -> dict:
             self.thread.restart_request = True
             return _result("ok: me reinicio al terminar de hablar (unos 15 segundos)")
@@ -577,6 +607,7 @@ class Brain:
             "Abre un programa, una carpeta o un sitio en la PC del dueño: Chrome, VS Code, Spotify, cualquier "
             "programa del menú Inicio, 'descargas', 'youtube', 'github.com'. Sin pedir permiso."
         ), {"type": "object", "properties": {"destino": {"type": "string"}}, "required": ["destino"]})
+        @self._gate("pc_abrir")
         async def pc_abrir(args: dict) -> dict:
             destino = launcher.resolver(str(args.get("destino", "")))
             if not destino:
@@ -590,6 +621,7 @@ class Brain:
             "atrás), suspender o cancelar_apagado."
         ), {"type": "object", "properties": {"accion": {"type": "string", "enum": list(launcher.ACCIONES)}},
             "required": ["accion"]})
+        @self._gate("pc_accion")
         async def pc_accion(args: dict) -> dict:
             r = await asyncio.to_thread(launcher.accion_sistema, str(args.get("accion", "")))
             return _result(r.hablado, not r.ok)
@@ -605,12 +637,14 @@ class Brain:
             "Cierra las ventanas de un programa como si el dueño apretara la X (si hay algo sin guardar, el programa "
             "pregunta). Pasá el nombre del proceso o del programa: 'spotify', 'chrome', 'notepad'."
         ), {"type": "object", "properties": {"nombre": {"type": "string"}}, "required": ["nombre"]})
+        @self._gate("pc_cerrar_app")
         async def pc_cerrar_app(args: dict) -> dict:
             r = await asyncio.to_thread(pc.cerrar_app, str(args.get("nombre", "")))
             return _result(r.hablado, not r.ok)
 
         @tool("pc_volumen", "Pone el volumen del sistema en un nivel exacto de 0 a 100, sin pedir permiso.",
               {"type": "object", "properties": {"nivel": {"type": "integer"}}, "required": ["nivel"]})
+        @self._gate("pc_volumen")
         async def pc_volumen(args: dict) -> dict:
             r = await asyncio.to_thread(launcher.fijar_volumen, args.get("nivel", 0))
             return _result(r.hablado, not r.ok)
@@ -623,6 +657,7 @@ class Brain:
                                               "carpeta": {"type": "string", "description": "Dónde correrlo (opcional)."},
                                               "segundos": {"type": "integer", "description": "Tiempo máximo; hasta 900 (opcional)."}},
             "required": ["comando"]})
+        @self._gate("pc_ejecutar")
         async def pc_ejecutar(args: dict) -> dict:
             ok, salida = await asyncio.to_thread(pc.correr, str(args.get("comando", "")), args.get("carpeta"),
                                                  args.get("segundos"))
@@ -658,6 +693,8 @@ class Brain:
                 # Automejora: el código decide, no el modelo. Archivos de seguridad -> "sí" obligatorio;
                 # el resto corre solo (snapshot + autotest + reversión automática lo protegen).
                 contract["risk"] = "high" if selfmod.needs_approval(contract["files_allowed"]) else "low"
+            if self.thread.modo_asistente:  # modo asistente: ningún cambio de código sin el "sí" del dueño
+                contract["risk"] = "high"
             try:
                 await self.ui.on_contract(contract)
                 if contract["risk"] == "high":

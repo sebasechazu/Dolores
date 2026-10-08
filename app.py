@@ -462,7 +462,7 @@ def _segundo_plano(corrutina) -> None:
 
 
 async def _aprender_ahora() -> None:
-    """Repasa lo último que se charló (modo charla): hechos duraderos a la memoria global, ánimo y temas al diario."""
+    """Repasa lo último que se charló (modo asistente): hechos duraderos a la memoria global, ánimo y temas al diario."""
     st = _state()
     turnos, st["por_aprender"] = list(st.get("por_aprender") or []), []
     if not turnos:
@@ -493,7 +493,7 @@ async def _vigia_recordatorios() -> None:
 
 async def _responder_charla(texto: str, speak: bool) -> str:
     """Responde la charla con una frase fija o con MiniMax, sin gastar del cerebro. "" si no habló nada."""
-    modo = bool(_state().get("modo_charla"))  # modo charla: sin frases fijas, con la memoria del dueño y sin escalar
+    modo = bool(_state().get("modo_charla"))  # modo asistente: sin frases fijas, con la memoria del dueño y sin escalar
     if (modo or charla.respuesta_fija(texto) is None) and not charla.available():
         return ""  # sin clave no se toca el orbe ni se abre un mensaje vacío
     # una frase fija no usa ningún modelo (color neutro); lo demás lo piensa MiniMax (azul)
@@ -539,7 +539,7 @@ async def handle(text: str, speak: bool) -> None:
         project = _active()
         thread = _thread(project) if project else None
         chatlog.log_turn(project.project_id if project else 'sin_proyecto', 'sebas', text)
-        intent = intents.parse(text, pending_approval=bool(thread and thread.pending_contract))
+        intent = intents.parse(text, pending_approval=bool(thread and (thread.pending_contract or thread.pending_accion)))
         print(f"[intent] {intent.kind} {intent.arg!r} <- {text!r}", flush=True)
 
         if intent.kind in ("switch", "switch_maybe", "list"):
@@ -634,8 +634,8 @@ async def handle(text: str, speak: bool) -> None:
             await ui_state(_state().get("orb") or "idle")  # el orbe se pinta con el modo, sin cortar la voz
             return await say("Modo bajo consumo activado." if on else "Modo normal.", speak)
 
-        # Modo asistente (antes modo charla): "modo asistente" / "modo charla" / "charlemos" lo enciende y pasa a Dolores
-        # al proyecto dolores; "modo trabajo" lo apaga. Mientras está encendido todo lo conversa MiniMax (barato),
+        # Modo asistente: "modo asistente" / "charlemos" lo enciende y pasa a Dolores
+        # al proyecto dolores; "modo desarrollador" lo apaga. Mientras está encendido todo lo conversa MiniMax (barato),
         # se escribe el diario y se aprende del dueño.
         if intent.kind == "chat" and (cambio := charla.es_charla_explicito(text)):
             st = _state()
@@ -654,6 +654,11 @@ async def handle(text: str, speak: bool) -> None:
                     return await say("Volvemos al trabajo.", speak)
             else:
                 st["modo_charla"] = False
+
+        if project:  # modo asistente: el cerebro no hace nada en la PC sin el "sí" del dueño
+            thread.modo_asistente = bool(_state().get("modo_charla"))
+            if not thread.modo_asistente:
+                thread.pending_accion = None
 
         if not project:
             # Sin proyecto el cerebro no puede actuar: si la frase nombra UN proyecto registrado, entrar ahí
@@ -676,10 +681,10 @@ async def handle(text: str, speak: bool) -> None:
                 charla_on = st["modo_charla"] is True
             else:
                 charla_on = (charla.es_charla(text) or charla.respuesta_fija(text) is not None
-                             or charla.es_conversacion(text, hay_contrato=bool(thread.pending_contract),
+                             or charla.es_conversacion(text, hay_contrato=bool(thread.pending_contract or thread.pending_accion),
                                                        pregunta_abierta=bool(st.get("pregunta_brain"))))
             if charla_on and (dicho := await _responder_charla(text, speak)):
-                if st.get("modo_charla"):  # el modo charla deja la charla por escrito y aprende de ella cada pocos turnos
+                if st.get("modo_charla"):  # el modo asistente deja la charla por escrito y aprende de ella cada pocos turnos
                     diario.registrar_turno("sebas", text)
                     diario.registrar_turno("dolores", dicho)
                     st.setdefault("por_aprender", []).extend([("sebas", text), ("dolores", dicho)])
@@ -702,6 +707,8 @@ async def handle(text: str, speak: bool) -> None:
                 pregunta = text  # lo que dijo el dueño, sin los bloques de contexto que se le anteponen abajo
                 if switched := _state().pop("switched_from", None):
                     text = f'<project_switched from="{switched}"/>\n{text}'
+                if thread.modo_asistente:
+                    text = f"{charla.AVISO_MODO_ASISTENTE}\n{text}"
                 if bloque := charla.bloque_charla_reciente(_state().pop("para_cerebro", [])):
                     text = f"{bloque}{text}"  # el cerebro no vio lo que se habló con MiniMax: "hazlo" necesita su "eso"
                 if doc := _contexto_documentos(pregunta, MAX_CONTEXTO_DOC_CEREBRO):
