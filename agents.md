@@ -77,7 +77,7 @@ prueba; MiniMax (M Plan, vía Claude Code headless) edita código. Multi-proyect
 - 2026-10-03 · El cerebro usa la suscripción Pro vía Claude Code (claude.exe nativo), modelo sonnet.
 - 2026-10-03 · MiniMax corre en Claude Code headless con config aislada; nunca tocar ~/.claude global.
 - 2026-10-03 · Respuestas habladas ≤25 palabras; el código corta la voz a las 40.
-- 2026-10-03 · Verificación de hablante con resemblyzer (dolores/voice_id.py): decir "grabá mi voz" enrola el perfil; si hay perfil, comandos de otra voz se ignoran (score < 0.72).
+- 2026-10-03 · Verificación de hablante con resemblyzer (dolores/voice_id.py): decir "grabá mi voz" enrola el perfil; si hay perfil, comandos de otra voz se ignoran (score < 0.60, umbral medido con la voz del dueño; ver dolores/voice_id.py).
 - 2026-10-03 · Latencia de inicio de turno reducida: END_SILENCE_MS 500, TURN_GRACE_S 0.4, TURN_GRACE_INCOMPLETE_S 1.6 (antes 800/0.7/2.5).
 - 2026-10-03 · Flujo más dinámico: END_SILENCE_MS 350, TURN_GRACE_S 0.25, TURN_GRACE_INCOMPLETE_S 1.1 (antes 500/0.4/1.6).
 - 2026-10-04 · Los errores C-0001/C-0002 del 23:07/23:09 (snapshot roto por memoria ignorada en git) ya quedaron resueltos en el commit dbb18fe; el registro de errores lo gestiona el backend, no se edita a mano.

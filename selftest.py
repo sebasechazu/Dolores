@@ -616,7 +616,7 @@ def _busqueda_web():
         assert not [t for t in todas if t.startswith(prohibidas)], (motor, todas)
         assert "dolores" not in (o.mcp_servers or {}), "el investigador no usa las herramientas de Dolores"
         assert o.setting_sources == [] and o.max_turns, (motor, o.max_turns)
-    assert web.opciones("minimax").mcp_servers["minimax"]["args"][0] == "minimax-coding-plan-mcp"
+    assert web.opciones("minimax").mcp_servers["minimax"]["args"][0] == f"minimax-coding-plan-mcp=={web.VERSION_MCP_MINIMAX}"
     # la orden: solo con internet/web/google; el código y los archivos son trabajo del cerebro
     for dicho, consulta, motor in (
             ("Buscá en internet cuál es la capital de Australia", "cuál es la capital de Australia", "minimax"),
@@ -1937,6 +1937,17 @@ def _google_recorte():
 def _pdf_enorme():
     from dolores import documentos
     assert documentos.MAX_PIXELES_OCR <= 40_000_000 and "get_size" in Path(documentos.__file__).read_text(encoding="utf-8")
+
+
+@check("decisiones: MCP de búsqueda con versión fija, voz verificada si hay algo por aprobar, supervisor solo revierte por código")
+def _decisiones():
+    from dolores import web
+    fuente = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    assert web.VERSION_MCP_MINIMAX and "minimax-coding-plan-mcp=={VERSION_MCP_MINIMAX}" in Path(web.__file__).read_text(encoding="utf-8")
+    assert "por_aprobar" in fuente and "or por_aprobar" in fuente
+    sys.path.insert(0, str(Path(__file__).parent))
+    import run_dolores
+    assert run_dolores.arranque_roto_por_codigo() is False, "el código sano no se considera roto"
 
 
 if __name__ == "__main__":

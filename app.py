@@ -36,7 +36,7 @@ if not os.getenv("DOLORES_NO_WARMUP"):  # (el autotest no toca el registro real)
 
 TURNO_CHAT_MAX = 24  # cuántos mensajes de charla recuerda la sesión (en memoria; al arrancar se retoma el diario del día)
 ENROLL_MIN_S = 3.0  # audio mínimo para enrolar la voz: el embedding de una frase corta es poco confiable
-VERIFY_MIN_S = 2.0  # con menos audio el embedding de voz es poco fiable: "Sí, dale" no se rechaza por corta
+VERIFY_MIN_S = 2.0  # con menos audio el embedding es poco fiable: solo se verifica si hay algo por aprobar (ahí un "sí" corto cuenta)
 
 
 # Chainlit deja cors_allowed_origins=[] en su socket.io, y en engine.io una lista vacía APAGA la validación: cualquier
@@ -1088,7 +1088,10 @@ async def _on_turn(text: str, pcm: bytes) -> None:
         print(f"[voz] perfil guardado ({segundos:.1f}s de audio)", flush=True)
         await say("Listo, ya te reconozco.")
         return
-    if voice_id.has_profile() and len(pcm) / 2 / voice.SAMPLE_RATE >= VERIFY_MIN_S:  # sin perfil no hay bloqueo: modo arranque
+    st0, proyecto0 = _state(), _active()
+    hilo0 = st0["threads"].get(proyecto0.project_id) if proyecto0 else None
+    por_aprobar = bool(hilo0 and (hilo0.pending_contract or hilo0.pending_accion))  # un "sí" corto aprueba: se verifica igual
+    if voice_id.has_profile() and (len(pcm) / 2 / voice.SAMPLE_RATE >= VERIFY_MIN_S or por_aprobar):  # sin perfil no hay bloqueo: modo arranque
         try:
             score = await asyncio.to_thread(voice_id.verify_pcm, pcm, voice.SAMPLE_RATE)
         except Exception as e:  # si la verificación falla, mejor dejar pasar que dejar a Dolores sorda

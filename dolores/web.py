@@ -37,6 +37,9 @@ MODELO_CLAUDE = os.getenv("DOLORES_WEB_MODEL", "sonnet")
 MAX_PALABRAS_HABLADO = 25
 MAX_CONSULTA = 300
 MOTORES = ("minimax", "claude")
+# Versión fija del servidor MCP de búsqueda: sin ella uvx baja la última cada vez, y un paquete comprometido recibiría la
+# clave de MiniMax. Actualizarla es una decisión manual (revisar el cambio, subir el número).
+VERSION_MCP_MINIMAX = os.getenv("DOLORES_MCP_MINIMAX_VERSION", "0.0.5")
 
 # Las únicas herramientas que puede tocar un investigador. El autotest comprueba que no haya ninguna otra.
 HERRAMIENTAS_PERMITIDAS = {
@@ -205,7 +208,7 @@ def opciones(motor: str, omitidos: list[str] | None = None) -> ClaudeAgentOption
         return ClaudeAgentOptions(
             system_prompt=SISTEMA_MINIMAX, model=MINIMAX_MODEL, env=executor_env(), cli_path=find_claude_exe(),
             setting_sources=[], strict_mcp_config=True, tools=[], max_turns=MAX_RONDAS["minimax"],
-            mcp_servers={"minimax": {"type": "stdio", "command": _uvx(), "args": ["minimax-coding-plan-mcp", "-y"],
+            mcp_servers={"minimax": {"type": "stdio", "command": _uvx(), "args": [f"minimax-coding-plan-mcp=={VERSION_MCP_MINIMAX}", "-y"],
                                      "env": {"MINIMAX_API_KEY": os.environ["MINIMAX_API_KEY"],
                                              "MINIMAX_API_HOST": _host_minimax()}}},
             allowed_tools=list(HERRAMIENTAS_PERMITIDAS["minimax"]),

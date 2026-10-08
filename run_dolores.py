@@ -4,11 +4,12 @@
 
 - Código de salida 75 (selfmod.RESTART_CODE): reinicio pedido -> se relanza al instante.
 - Cualquier otra caída: se relanza tras unos segundos, hasta 5 veces seguidas.
-- Si una automejora deja a Dolores sin poder arrancar, el supervisor revierte el último
+- Si una automejora deja el código sin poder compilar o importar y Dolores no arranca, el supervisor revierte el último
   cambio (git) y la vuelve a levantar con el código anterior.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -34,6 +35,23 @@ def revert_last_selfmod() -> bool:
         return False
 
 
+def arranque_roto_por_codigo() -> bool:
+    """True si el código actual no compila o no se puede importar. Un arranque caído por la red, una clave o el puerto
+    no es culpa de la última automejora: en ese caso no se la revierte."""
+    comprobaciones = ([sys.executable, "-m", "compileall", "-q", "app.py", "dolores"],
+                      [sys.executable, "-c", "import app"])
+    for cmd in comprobaciones:
+        try:
+            r = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=180,
+                               env={**os.environ, "DOLORES_NO_WARMUP": "1"})
+        except (OSError, subprocess.TimeoutExpired):
+            continue  # no se pudo comprobar: ante la duda, no se revierte
+        if r.returncode != 0:
+            print("[supervisor] El código nuevo falla: " + (r.stderr or b"").decode(errors="replace").strip()[-300:], flush=True)
+            return True
+    return False
+
+
 def main() -> int:
     crashes = 0
     just_restarted = False
@@ -47,7 +65,7 @@ def main() -> int:
             continue
         if code == 0:
             return 0  # cierre normal (Ctrl+C)
-        if just_restarted and lived < HEALTHY_AFTER_S and revert_last_selfmod():
+        if just_restarted and lived < HEALTHY_AFTER_S and arranque_roto_por_codigo() and revert_last_selfmod():
             just_restarted = False
             continue  # el código nuevo no arranca: volver al anterior
         crashes = crashes + 1 if lived < HEALTHY_AFTER_S else 1
