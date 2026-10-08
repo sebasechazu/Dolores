@@ -1,20 +1,6 @@
 // Dolores — orbe de voz. Maneja el micrófono de Chainlit con su atajo nativo ("P")
 // y refleja el estado que el servidor envía por cl.send_window_message.
 (() => {
-  const LABELS = {
-    loading: "Cargando…",
-    idle: "Tocá para hablar",
-    connecting: "Conectando…",
-    preparing: "",
-    listening: "Te escucho",
-    thinking: "Pensando…",
-    searching: "Buscando en internet…",
-    executing: "Ejecutor trabajando",
-    speaking: "Hablando",
-    error: "Problema",
-    restarting: "Reiniciando…",
-    back: "Volví · tocá para seguir",
-  };
   const ORB_CORE = `<div class="sphere"><span class="core"></span><span class="core2"></span><span class="glint"></span></div>`;  // esfera solo CSS
   // Anillos tipo giroscopio (como Rehoboam): su cantidad y estilo dicen el modo; el color sigue a quien piensa
   const RINGS = `<div class="rings" aria-hidden="true"><i></i><i></i><i></i><i></i></div>`;
@@ -68,8 +54,7 @@
     }
     restarting = false;
     setState("error");
-    const s = document.querySelector("#dolores-stage .status");
-    if (s) s.textContent = "No volví · revisá la consola";
+    console.error("Dolores no volvió tras el reinicio");
   }
 
   // Vigía del servidor: si cae y vuelve (reinicio, caída o automejora) la página recarga sola. No depende
@@ -98,12 +83,6 @@
     stage.innerHTML = `
       <div class="project"></div>
       <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" >${ORB_CORE}${RINGS}</button>
-      <div class="status" aria-live="polite"></div>
-      <div class="captions" aria-live="polite">
-        <div class="cap-user"></div>
-        <div class="cap-dolores"></div>
-      </div>
-      <div class="hint">Espacio también inicia o detiene</div>
       <button class="dolores-link history-btn" aria-label="Ver historial" title="Ver historial">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
       </button>`;
@@ -140,11 +119,6 @@
     stage.dataset.lowpower = lowpower ? "1" : "0";  // public/dolores.css tiñe el orbe con esto
     stage.dataset.modo = modoName || "asistente";  // los anillos del orbe (public/dolores.css)
     stage.dataset.agent = agent;                    // y con esto: violeta Claude, azul MiniMax, verde ejecutando
-    // El color dice quién piensa, y el texto también ("Pensando… · Claude"): no depende de distinguir tonos.
-    const quien = { claude: "Claude", minimax: "MiniMax" }[agent];
-    const base = LABELS[state] || "";
-    stage.querySelector(".status").textContent =
-      quien && (state === "thinking" || state === "speaking") ? `${base} · ${quien}` : base;
   }
 
   function setState(s) {
@@ -176,19 +150,6 @@
     const m = document.querySelector("#dolores-meters .meter-minimax");
     if (c) c.textContent = `Claude ${k(u.claude)}`;
     if (m) m.textContent = `MiniMax ${k(u.minimax)}`;
-  }
-
-  function caption(who, text) {
-    const el = document.querySelector(who === "user" ? "#dolores-stage .cap-user" : "#dolores-stage .cap-dolores");
-    if (!el) return;
-    if (who === "user") {  // frase nueva del usuario: limpiar la respuesta anterior
-      document.querySelector("#dolores-stage .cap-dolores").textContent = "";
-      el.textContent = text;
-    } else {
-      // Mientras habla, se acumulan sus oraciones de esta respuesta
-      el.textContent = state === "speaking" && el.dataset.turn === "open" ? `${el.textContent} ${text}` : text;
-      el.dataset.turn = "open";
-    }
   }
 
   // Chainlit escucha la tecla "p" (fuera de inputs) para abrir/cerrar el micrófono.
@@ -228,7 +189,6 @@
       return;
     }
 
-    if (msg.caption) caption(msg.who, msg.caption);
     if (msg.usage !== undefined) renderUsage(msg.usage);
     if (msg.lowpower !== undefined) {
       lowpower = !!msg.lowpower;
@@ -249,8 +209,6 @@
       setState("speaking");
       clearTimeout(speechTimer);
       speechTimer = setTimeout(() => {
-        const el = document.querySelector("#dolores-stage .cap-dolores");
-        if (el) el.dataset.turn = "closed";
         agent = "";  // terminó de hablar: vuelve al color neutro de Dolores
         setState(afterSpeech || (active ? "listening" : "idle"));
         afterSpeech = null;
@@ -262,10 +220,6 @@
       if (next === "idle") active = false;
       if (Date.now() < speakingUntil) { afterSpeech = next; return; }  // no cortar el audio en curso
       agent = "";  // escuchando o en reposo: nadie piensa
-    }
-    if (next === "thinking" || next === "searching" || next === "executing") {
-      const el = document.querySelector("#dolores-stage .cap-dolores");
-      if (el) el.dataset.turn = "closed";
     }
     if (next !== "listening" && next !== "idle") agent = msg.agent || "";  // pensando/ejecutando: color de quien trabaja
     setState(next);
