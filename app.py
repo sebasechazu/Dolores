@@ -634,8 +634,9 @@ async def handle(text: str, speak: bool) -> None:
             await ui_state(_state().get("orb") or "idle")  # el orbe se pinta con el modo, sin cortar la voz
             return await say("Modo bajo consumo activado." if on else "Modo normal.", speak)
 
-        # Modo charla: "modo charla" / "charlemos" lo enciende y pasa a Dolores al proyecto dolores; "modo trabajo" lo
-        # apaga. Mientras está encendido todo lo conversa MiniMax (barato), se escribe el diario y se aprende del dueño.
+        # Modo asistente (antes modo charla): "modo asistente" / "modo charla" / "charlemos" lo enciende y pasa a Dolores
+        # al proyecto dolores; "modo trabajo" lo apaga. Mientras está encendido todo lo conversa MiniMax (barato),
+        # se escribe el diario y se aprende del dueño.
         if intent.kind == "chat" and (cambio := charla.es_charla_explicito(text)):
             st = _state()
             if cambio == "on":
@@ -645,7 +646,7 @@ async def handle(text: str, speak: bool) -> None:
                     project = _active()
                     thread = _thread(project)
                 if charla.es_solo_orden(text):
-                    return await say("Modo charla. Estamos en el proyecto dolores. Contame lo que quieras.", speak)
+                    return await say("Modo asistente. Estamos en el proyecto dolores. Contame lo que quieras.", speak)
             elif st.get("modo_charla"):
                 st["modo_charla"] = False
                 _segundo_plano(_aprender_ahora())  # lo que quedó sin repasar se guarda al cerrar
