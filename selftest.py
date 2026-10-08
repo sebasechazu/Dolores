@@ -2026,6 +2026,9 @@ def _autodiagnostico():
     r = asyncio.run(escalar.handler({"motivo": "hay que borrar mails"}))
     assert barato.thread.escalar_motivo == "hay que borrar mails" and not r.get("is_error")
     diag = next(t for t in caro._autodiagnostico_tools() if t.name == "diagnosticar")
+    fuera = asyncio.run(diag.handler({"turnos": 2}))
+    assert fuera["is_error"] and "modo debug" in fuera["content"][0]["text"], "fuera del modo debug no se diagnostica"
+    caro.thread.modo_debug = True
     informe = asyncio.run(diag.handler({"turnos": 2}))["content"][0]["text"]
     assert "capacidades" in informe and "estado" in informe
     for texto in (charla.ESTILO_SISTEMA, charla.ESTILO_MODO_CHARLA):
@@ -2081,6 +2084,8 @@ def _simular_ruteo():
     b.thread, b.project, b.asistente = ProjectThread(), Project("t", Path(tempfile.mkdtemp())), True
     b.thread.modo_asistente = True
     simular = next(t for t in b._autodiagnostico_tools() if t.name == "simular_ruteo")
+    assert asyncio.run(simular.handler({"frase": "borralos"}))["is_error"], "solo en modo debug"
+    b.thread.modo_debug = True
     texto = asyncio.run(simular.handler({"frase": "borralos"}))["content"][0]["text"]
     sin, con = texto.splitlines()
     assert "charla" in sin and "MiniMax" in sin and "Claude" in con and "mails" in con, texto
@@ -2206,6 +2211,29 @@ def _bienvenida_sin_corte():
     from dolores import voice
     voz = voice.Speaker.__init__.__defaults__  # el tope de palabras es configurable
     assert "max_words" in voice.Speaker.__init__.__code__.co_varnames
+
+
+@check("mejorarse es cosa del modo debug: fuera de él diagnosticar, simular, pendientes y la vigilancia dicen que no")
+def _solo_en_debug():
+    import asyncio
+    from dolores.project_manager import Project
+    from dolores.strategist import SOLO_DEBUG, Brain, ProjectThread
+    for asistente in (True, False):
+        b = Brain.__new__(Brain)
+        b.thread, b.project, b.asistente = ProjectThread(), Project("t", Path(tempfile.mkdtemp())), asistente
+        for nombre, args in (("diagnosticar", {}), ("simular_ruteo", {"frase": "hola"}), ("pendientes_listar", {}),
+                             ("pendiente_agregar", {"texto": "x"}), ("pendiente_resolver", {"id": "P-001"})):
+            t = next(t for t in b._autodiagnostico_tools() if t.name == nombre)
+            r = asyncio.run(t.handler(args))
+            assert r["is_error"] and r["content"][0]["text"] == SOLO_DEBUG, (nombre, r)
+    app_src = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    assert 'thread.modo_debug = "debug_de" in _state()' in app_src
+    assert '"debug_de" not in _state()' in app_src and "say(SOLO_DEBUG" in app_src, "anotar y listar problemas por voz"
+    vigia = app_src[app_src.index("async def _vigia_recordatorios"):app_src.index("async def _responder_charla")]
+    assert '"debug_de" in st' in vigia[vigia.index("fallos que se repiten"):], "la vigilancia solo en modo debug"
+    from dolores import charla
+    assert "modo debug" in charla.ESTILO_MODO_CHARLA and "modo debug" in charla.AVISO_MODO_ASISTENTE
+    assert "Solo en modo debug" in (Path(__file__).parent / "prompts" / "dolores_system.md").read_text(encoding="utf-8")
 
 
 if __name__ == "__main__":

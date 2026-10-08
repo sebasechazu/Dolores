@@ -28,7 +28,7 @@ from dolores import (aprender, charla, chatlog, diagnostico, diario, pendientes,
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
     Project, ProjectError, ProjectRegistry, load_last_project, repo_roots, save_last_project)
-from dolores.strategist import BrainError, ProjectThread, UIHooks, brain_for, detalle_de, discard_sessions
+from dolores.strategist import SOLO_DEBUG, BrainError, ProjectThread, UIHooks, brain_for, detalle_de, discard_sessions
 from dolores.turns import TurnAssembler
 
 if not os.getenv("DOLORES_NO_WARMUP"):  # (el autotest no toca el registro real)
@@ -558,7 +558,8 @@ async def _vigia_recordatorios() -> None:
             print(f"[google] avisos: {type(e).__name__}: {e}", flush=True)
         try:  # fallos que se repiten en el registro: se anotan como pendientes y se avisa una vez
             ahora = time.monotonic()
-            if (os.getenv("DOLORES_VIGILANCIA", "1") != "0" and ahora - _PROCESO.get("vigilancia_t", 0) >= VIGILANCIA_CADA_S
+            if ("debug_de" in st and os.getenv("DOLORES_VIGILANCIA", "1") != "0"
+                    and ahora - _PROCESO.get("vigilancia_t", 0) >= VIGILANCIA_CADA_S
                     and st.get("orb") not in ("thinking", "searching", "executing", "speaking")):
                 _PROCESO["vigilancia_t"] = ahora
                 for frase in await asyncio.to_thread(vigilancia.revisar):
@@ -686,6 +687,8 @@ async def _intent_local(intent: "intents.Intent", speak: bool):
             print(f"[google] tareas: {type(e).__name__}: {e}", flush=True)
             return await say(str(e) if isinstance(e, google.GoogleError) else "No pude con las tareas.", speak)
 
+    if intent.kind in ("issue_add", "issue_list") and "debug_de" not in _state():  # mejorarse es cosa del modo debug
+        return await say(SOLO_DEBUG, speak)
     if intent.kind == "issue_add":  # "eso estuvo mal": el turno anterior, con su camino, queda anotado para arreglarlo
         try:
             pid = pendientes.agregar(intent.arg, diagnostico.previo(), "voz")
@@ -875,6 +878,7 @@ async def handle(text: str, speak: bool) -> None:
 
         if project:  # modo asistente: el cerebro no hace nada en la PC sin el "sí" del dueño
             thread.modo_asistente = bool(_state().get("modo_charla"))
+            thread.modo_debug = "debug_de" in _state()  # el autodiagnóstico y los pendientes: solo en modo debug
             if not thread.modo_asistente and thread.pending_accion and not thread.pending_accion.get("siempre"):
                 thread.pending_accion = None
 

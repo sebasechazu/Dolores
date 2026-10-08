@@ -193,9 +193,13 @@ class ProjectThread:
     notas: list = field(default_factory=list)  # lo que pasó sin pasar por el modelo: entra al próximo turno
     switch_request: Project | None = None  # lo ejecuta la app al terminar el turno
     restart_request: bool = False  # ídem: la app reinicia cuando Dolores termina de hablar
+    modo_debug: bool = False  # lo fija app.py en cada turno: el autodiagnóstico y los pendientes solo funcionan en modo debug
     web_request: tuple | None = None  # (consulta, motor): el cerebro pidió buscar en internet; la hace el investigador aparte
     escalar_motivo: str = ""  # el cerebro barato pidió pasar el turno a Claude (necesita_claude): lo atiende app.py
     contaminado: bool = False  # la sesión ya leyó texto de terceros (mail, agenda, documento, pantalla): actuar pide el "sí"
+
+
+SOLO_DEBUG = "Eso solo lo hago en modo debug. Decí: modo debug."  # autodiagnóstico, pendientes y mejoras de Dolores
 
 
 def _result(text: str, error: bool = False) -> dict[str, Any]:
@@ -697,6 +701,8 @@ class Brain:
             "tal o cual cerebro; no lo adivines. Solo lectura."
         ), {"type": "object", "properties": {"turnos": {"type": "integer", "description": "Cuántos turnos mirar (por defecto 5)."}}})
         async def diagnosticar(args: dict) -> dict:
+            if not self.thread.modo_debug:
+                return _result(SOLO_DEBUG, True)
             estado = {
                 "cerebro_de_esta_sesion": "MiniMax (barato)" if (self.asistente or lowpower.is_on()) else "Claude",
                 "modo_asistente": self.thread.modo_asistente, "bajo_consumo": lowpower.is_on(),
@@ -714,6 +720,8 @@ class Brain:
             "un arreglo del ruteo. Probala también 'si venían hablando de mails'."
         ), {"type": "object", "properties": {"frase": {"type": "string"}}, "required": ["frase"]})
         async def simular_ruteo(args: dict) -> dict:
+            if not self.thread.modo_debug:
+                return _result(SOLO_DEBUG, True)
             from . import intents, ruteo  # acá y no arriba: ruteo importa charla, que importa este módulo
             frase = str(args.get("frase", "")).strip()
             if not frase:
@@ -737,11 +745,15 @@ class Brain:
             "tomó cada turno. Son lo que hay que arreglar: tomá uno, diagnosticalo y mandá un contrato con su prueba."
         ), {"type": "object", "properties": {}})
         async def pendientes_listar(args: dict) -> dict:
+            if not self.thread.modo_debug:
+                return _result(SOLO_DEBUG, True)
             return _result(pendientes.para_cerebro())
 
         @tool("pendiente_agregar", "Anota un problema para arreglarlo después (una frase clara de qué falló).",
               {"type": "object", "properties": {"texto": {"type": "string"}}, "required": ["texto"]})
         async def pendiente_agregar(args: dict) -> dict:
+            if not self.thread.modo_debug:
+                return _result(SOLO_DEBUG, True)
             try:
                 return _result(f"anotado como {pendientes.agregar(str(args.get('texto', '')), (diagnostico.ultimos(1) or [None])[-1], 'cerebro')}")
             except ValueError as e:
@@ -752,6 +764,8 @@ class Brain:
             "arreglo volvió en estado ok."
         ), {"type": "object", "properties": {"id": {"type": "string"}, "nota": {"type": "string"}}, "required": ["id"]})
         async def pendiente_resolver(args: dict) -> dict:
+            if not self.thread.modo_debug:
+                return _result(SOLO_DEBUG, True)
             ok = pendientes.resolver(str(args.get("id", "")), str(args.get("nota", "")))
             return _result("resuelto" if ok else "no encontré un pendiente abierto con ese id", not ok)
 
