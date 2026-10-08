@@ -1804,7 +1804,7 @@ def _allowed_completo():
     b = Brain.__new__(Brain)
     b.thread, b.project, b.asistente = ProjectThread(), Project("t", Path(tempfile.mkdtemp())), False
     herramientas = [b._contract_tool(), b._memory_tool(), *b._global_memory_tools(), *b._pc_tools(),
-                    *b._recordatorio_tools()]
+                    *b._recordatorio_tools(), *b._autodiagnostico_tools()]
     permitidas = b._options().allowed_tools
     faltan = [t.name for t in herramientas if f"mcp__dolores__{t.name}" not in permitidas]
     assert not faltan, faltan
@@ -1989,6 +1989,37 @@ def _correo_seguimiento():
     assert not charla.sigue_el_correo("contame un chiste")
     fuente = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
     assert 'st_c.get("correo_turnos", 0) <= 0' in fuente and fuente.index("correo_turnos") < fuente.index("Charla: si el turno")
+
+
+@check("autodiagnóstico: Dolores puede mirar el camino de sus turnos y el cerebro barato puede pasarle el turno a Claude")
+def _autodiagnostico():
+    import asyncio
+    import json
+    from dolores import charla, diagnostico
+    from dolores.project_manager import Project
+    from dolores.strategist import Brain, ProjectThread
+    diagnostico.abrir("borralos a la papelera", "chat")
+    diagnostico.marcar(via="charla de MiniMax (sin herramientas)", razon="prueba")
+    datos = json.loads(diagnostico.informe(3, {"modo_asistente": True}))
+    assert datos["ultimos_turnos"][-1]["via"].startswith("charla de MiniMax") and datos["estado"]["modo_asistente"]
+    assert any("gmail_marcar" in c for c in datos["capacidades"])
+    fuente = (Path(__file__).parent / "dolores" / "strategist.py").read_text(encoding="utf-8")
+    assert all(f'"{n}"' in fuente or f'tool("{n}"' in fuente for n in diagnostico.SOLO_CLAUDE)
+    caro, barato = Brain.__new__(Brain), Brain.__new__(Brain)
+    for b, asistente in ((caro, False), (barato, True)):
+        b.thread, b.project, b.asistente = ProjectThread(), Project("t", Path(tempfile.mkdtemp())), asistente
+    assert [t.name for t in caro._autodiagnostico_tools()] == ["diagnosticar"]
+    assert [t.name for t in barato._autodiagnostico_tools()] == ["diagnosticar", "necesita_claude"]
+    r = asyncio.run(barato._autodiagnostico_tools()[1].handler({"motivo": "hay que borrar mails"}))
+    assert barato.thread.escalar_motivo == "hay que borrar mails" and not r.get("is_error")
+    informe = asyncio.run(caro._autodiagnostico_tools()[0].handler({"turnos": 2}))["content"][0]["text"]
+    assert "capacidades" in informe and "estado" in informe
+    for texto in (charla.ESTILO_SISTEMA, charla.ESTILO_MODO_CHARLA):
+        assert "Nunca digas que no podés" in texto and "ESCALAR" in texto
+    assert "necesita_claude" in charla.AVISO_MODO_ASISTENTE and "diagnosticar" in charla.AVISO_MODO_ASISTENTE
+    app_src = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
+    assert "thread.escalar_motivo" in app_src and "diagnostico.abrir" in app_src
+    assert "diagnosticar" in (Path(__file__).parent / "prompts" / "dolores_system.md").read_text(encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ from pathlib import Path
 import chainlit as cl
 from chainlit import server as cl_server
 
-from dolores import (aprender, charla, chatlog, diario, documentos, briefing, filtro, google, intents, launcher, lowpower, nuevo_proyecto,
+from dolores import (aprender, charla, chatlog, diagnostico, diario, documentos, briefing, filtro, google, intents, launcher, lowpower, nuevo_proyecto,
                      notas, pantalla, quick, recordatorios, registro, selfmod, semantica, temporizadores, usage, vision, vivo, voice, voice_id, web)
 from dolores.executor import ExecutionReport
 from dolores.project_manager import (
@@ -768,6 +768,8 @@ async def handle(text: str, speak: bool) -> None:
         chatlog.log_turn(project.project_id if project else 'sin_proyecto', 'sebas', text)
         intent = intents.parse(text, pending_approval=bool(thread and (thread.pending_contract or thread.pending_accion)))
         print(f"[intent] {intent.kind} {intent.arg!r} <- {text!r}", flush=True)
+        diagnostico.abrir(text, intent.kind)  # el camino de este turno, para que Dolores pueda explicarlo (diagnosticar)
+        diagnostico.marcar(modo="asistente" if _state().get("modo_charla") else "desarrollador", bajo_consumo=lowpower.is_on())
 
         if intent.kind in ("switch", "switch_maybe", "list"):
             await asyncio.to_thread(_buscar_repos)  # un repo recién clonado aparece sin reiniciar
@@ -884,6 +886,8 @@ async def handle(text: str, speak: bool) -> None:
                              or charla.es_conversacion(text, hay_contrato=bool(thread.pending_contract or thread.pending_accion),
                                                        pregunta_abierta=bool(st.get("pregunta_brain"))))
             if charla_on and (dicho := await _responder_charla(text, speak)):
+                diagnostico.marcar(via="charla fija" if charla.respuesta_fija(text) is not None
+                                   else "charla de MiniMax (sin herramientas)")
                 if st.get("modo_charla"):  # el modo asistente deja la charla por escrito y aprende de ella cada pocos turnos
                     diario.registrar_turno("sebas", text)
                     diario.registrar_turno("dolores", dicho)
@@ -897,10 +901,15 @@ async def handle(text: str, speak: bool) -> None:
                 return
 
         # Modo asistente: piensa MiniMax (barato); Claude solo si lo pide ("con Claude") o si MiniMax falla.
+        correo_activo = st_c.get("correo_turnos", 0) > 0
         barato = bool(thread.modo_asistente and not charla.pide_claude(text) and st_c.get("correo_turnos", 0) <= 0
                       and intent.kind != "pantalla")  # el correo y la pantalla solo los ve Claude
         _state()["claude_forzado"] = bool(thread.modo_asistente and not barato)
         agente = "minimax" if (barato or lowpower.is_on()) else "claude"
+        diagnostico.marcar(via=f"cerebro {'MiniMax (barato)' if agente == 'minimax' else 'Claude'}",
+                           razon=("hablaban de mails: solo Claude los ve" if correo_activo and not barato else
+                                  "modo asistente barato" if barato else "bajo consumo" if lowpower.is_on() else
+                                  "pidió a Claude" if charla.pide_claude(text) else "modo normal"))
         await ui_state("thinking", agent=agente)  # piensa el cerebro: violeta, o azul con MiniMax
         reply = cl.Message(content="", author=_autor(agente))
         speaker = _speaker() if speak else None
@@ -930,6 +939,14 @@ async def handle(text: str, speak: bool) -> None:
         try:
             try:
                 dicho = await pedir(brain)
+                if barato and thread.escalar_motivo:  # el cerebro barato vio que le falta algo (mails, pantalla): lo atiende Claude
+                    motivo, thread.escalar_motivo = thread.escalar_motivo, ""
+                    print(f"[asistente] MiniMax pasó el turno a Claude: {motivo}", flush=True)
+                    diagnostico.marcar(via="cerebro MiniMax → Claude", razon=f"MiniMax lo pasó: {motivo}")
+                    _state()["claude_forzado"] = True
+                    await ui_state("thinking", agent="claude")
+                    text = f"<backend_event>El cerebro barato pasó este turno porque: {motivo}</backend_event>\n{text}"
+                    dicho = await pedir(brain_for(project, thread, asistente=False))
             except Exception as e0:  # MiniMax cayó (red, límite): lo hace Claude en vez de dejarlo mudo
                 if not barato:
                     raise
@@ -943,6 +960,7 @@ async def handle(text: str, speak: bool) -> None:
                 if dicho.strip():  # MiniMax ve el hilo reciente si la charla sigue después
                     _historial_charla().extend([("sebas", pregunta), ("dolores", dicho.strip())])
         except Exception as e:  # sin login, límite del plan, etc.: avisar en vez de quedar mudos
+            diagnostico.marcar(error=f"{type(e).__name__}: {str(e)[:120]}")
             _log_error(e)
             await reply.stream_token(f"Perdí la conexión con mi cerebro: {type(e).__name__}: {e}")
             await ui_state("error", _explain(e))

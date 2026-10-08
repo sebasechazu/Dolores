@@ -29,7 +29,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from . import archivos, global_memory, google, historial, launcher, lowpower, mapa, nuevo_proyecto, pc, quick, recordatorios, selfmod, semantica, usage
+from . import archivos, diagnostico, global_memory, google, historial, launcher, lowpower, mapa, nuevo_proyecto, pc, quick, recordatorios, selfmod, semantica, usage
 from .executor import MINIMAX_MODEL, ExecutionReport, _tail, execute_contract, executor_env, run_check
 from .project_manager import (Project, ProjectError, ProjectRegistry, append_error, mark_resolved, next_contract_seq,
                                read_agents_md, write_section)
@@ -192,6 +192,7 @@ class ProjectThread:
     notas: list = field(default_factory=list)  # lo que pasó sin pasar por el modelo: entra al próximo turno
     switch_request: Project | None = None  # lo ejecuta la app al terminar el turno
     restart_request: bool = False  # ídem: la app reinicia cuando Dolores termina de hablar
+    escalar_motivo: str = ""  # el cerebro barato pidió pasar el turno a Claude (necesita_claude): lo atiende app.py
     contaminado: bool = False  # la sesión ya leyó texto de terceros (mail, agenda, documento, pantalla): actuar pide el "sí"
 
 
@@ -399,7 +400,7 @@ class Brain:
     def _options(self) -> ClaudeAgentOptions:
         server = create_sdk_mcp_server(
             "dolores", tools=[self._contract_tool(), self._memory_tool(), *self._global_memory_tools(), *self._pc_tools(),
-                                          *self._recordatorio_tools(), *(self._google_tools() if google.disponible() else [])])
+                                          *self._recordatorio_tools(), *self._autodiagnostico_tools(), *(self._google_tools() if google.disponible() else [])])
         # Modo bajo consumo: el mismo Claude Code, pero apuntando a la API de MiniMax con el entorno
         # aislado del ejecutor (nunca las credenciales de la suscripción Pro).
         low = lowpower.is_on() or self.asistente  # asistente barato: mismo Claude Code apuntando a MiniMax
@@ -423,7 +424,8 @@ class Brain:
                            "mcp__dolores__pc_abrir", "mcp__dolores__pc_accion", "mcp__dolores__pc_info",
                            "mcp__dolores__pc_cerrar_app", "mcp__dolores__pc_volumen", "mcp__dolores__pc_ejecutar",
                            "mcp__dolores__recordatorio_crear", "mcp__dolores__recordatorios_listar",
-                           "mcp__dolores__recordatorio_borrar", *self._google_permitidas()],
+                           "mcp__dolores__recordatorio_borrar", "mcp__dolores__diagnosticar",
+                           "mcp__dolores__necesita_claude", *self._google_permitidas()],
             include_partial_messages=True,  # streaming: la voz empieza antes de que termine
             model=MINIMAX_MODEL if low else MODEL,
             env=executor_env() if low else {},
@@ -446,7 +448,8 @@ class Brain:
                 await ui.on_text(text)
 
         async for msg in client.receive_response():
-            if not interrumpido and self.thread.pending_accion is not None and self.thread.pending_accion is not previa:
+            nueva_accion = self.thread.pending_accion is not None and self.thread.pending_accion is not previa
+            if not interrumpido and (nueva_accion or self.thread.escalar_motivo):
                 interrumpido = True
                 try:
                     await client.interrupt()
@@ -484,7 +487,7 @@ class Brain:
                     usage.add(source, usage.tokens_de(u))
             elif isinstance(msg, ResultMessage) and msg.is_error:
                 raise _classify(RuntimeError(msg.result or ", ".join(map(str, msg.errors or [])) or msg.subtype))
-        if interrumpido and self.thread.pending_accion is not None:
+        if interrumpido and self.thread.pending_accion is not None and not self.thread.escalar_motivo:
             await release(pregunta_de(self.thread.pending_accion["nombre"], self.thread.pending_accion["args"]))
         return "".join(spoken)
 
@@ -678,6 +681,42 @@ class Brain:
 
         return [remember, buscar_memoria, forget, switch_project, crear_proyecto, borrar_proyecto, run_check_tool, git_commit, restart_self,
                 guardar_resumen, mapa_archivo, leer_archivo, buscar_en_codigo, listar_archivos, buscar_por_significado]
+
+    def _autodiagnostico_tools(self) -> list:
+        """Dolores mirándose a sí misma (dolores/diagnostico.py): el camino de los últimos turnos y qué puede cada cerebro."""
+
+        @tool("diagnosticar", (
+            "Mirate a vos misma: devuelve el camino de los últimos turnos (quién los atendió —frase fija, charla barata, "
+            "cerebro barato o Claude—, el modo, por qué), qué puede hacer cada cerebro y el estado actual (modo, permisos "
+            "de Google, acciones pendientes). Usala SIEMPRE antes de explicar por qué algo no salió o por qué contestó "
+            "tal o cual cerebro; no lo adivines. Solo lectura."
+        ), {"type": "object", "properties": {"turnos": {"type": "integer", "description": "Cuántos turnos mirar (por defecto 5)."}}})
+        async def diagnosticar(args: dict) -> dict:
+            estado = {
+                "cerebro_de_esta_sesion": "MiniMax (barato)" if (self.asistente or lowpower.is_on()) else "Claude",
+                "modo_asistente": self.thread.modo_asistente, "bajo_consumo": lowpower.is_on(),
+                "proyecto": self.project.project_id, "google_conectado": google.disponible(),
+                "permiso_modificar_mails": google.tiene_permiso("gmail.modify") if google.disponible() else False,
+                "accion_pendiente": (self.thread.pending_accion or {}).get("nombre", ""),
+                "sesion_con_texto_de_terceros": self.thread.contaminado,
+            }
+            n = args.get("turnos")
+            return _result(diagnostico.informe(n if isinstance(n, int) else 5, estado))
+
+        tools = [diagnosticar]
+        if not self.asistente:
+            return tools
+
+        @tool("necesita_claude", (
+            "SOLO para el cerebro barato (MiniMax). Si el pedido necesita algo que vos no tenés —los mails (gmail_*), "
+            "leer la pantalla, o razonar a fondo— NO digas que no se puede ni que te falta una herramienta: llamá a esta "
+            "con el motivo en una frase y el sistema pasa el turno a Claude, que sí las tiene. Después no digas nada."
+        ), {"type": "object", "properties": {"motivo": {"type": "string"}}, "required": ["motivo"]})
+        async def necesita_claude(args: dict) -> dict:
+            self.thread.escalar_motivo = " ".join(str(args.get("motivo", "")).split())[:200] or "el pedido necesita a Claude"
+            return _result("ok: el sistema pasa este turno a Claude. No digas nada más.")
+
+        return [*tools, necesita_claude]
 
     def _recordatorio_tools(self) -> list:
         """Recordatorios del dueño (dolores/recordatorios.py): Dolores se los dice sola cuando llega la hora."""
