@@ -122,9 +122,13 @@ _PIEZA = (
 CHAT_SOCIAL = rf"(?:{_PIEZA})(?: (?:{_PIEZA}))?"
 _CHAT_SOCIAL = re.compile(CHAT_SOCIAL)
 MAX_PALABRAS_FRASE = 5  # el pedido explícito se busca en las primeras palabras del turno
-FRASES_ON = ("charla", "charlame", "charlá", "charlemos", "conversemos", "hablamos", "modo asistente",
+FRASES_ON = ("charlame", "charla", "charlemos", "conversemos", "hablamos", "modo asistente",
              "modo conversacion", "sin programar", "contame algo")
-FRASES_OFF = ("trabaja", "trabajá", "trabajemos", "modo trabajo", "modo desarrollador", "modo desarrollo", "programemos", "volvamos al codigo")
+FRASES_OFF = ("trabajemos", "modo trabajo", "modo desarrollador", "modo desarrollo", "programemos", "volvamos al codigo")
+# Palabras que solas son una orden pero dentro de una frase común no ("no me gusta trabajar", "esta charla es larga"):
+# solo valen si el turno es corto. El resto se busca como palabra entera: "trabaja" ya no se confunde con "trabajar".
+SOLO_SI_CORTO = {"charla", "hablamos"}
+MAX_PALABRAS_ORDEN_SUELTA = 3
 
 
 def _normalizar(texto: str) -> str:
@@ -154,15 +158,21 @@ def es_solo_orden(texto: str) -> bool:
     return len(_normalizar(texto or "").split()) <= 3
 
 
+def _aparece(frase: str, claves: tuple[str, ...], corto: bool) -> bool:
+    return any(re.search(rf"\b{re.escape(k)}\b", frase) for k in claves if corto or k not in SOLO_SI_CORTO)
+
+
 def es_charla_explicito(texto: str) -> str:
-    """"on", "off" o "" según si el humano pidió charlar o volver al trabajo."""
+    """"on", "off" o "" según si el humano pidió charlar o volver al trabajo. Palabras enteras, no pedazos."""
     plano = _normalizar(texto or "")
     if not plano:
         return ""
-    frase = " ".join(plano.split()[:MAX_PALABRAS_FRASE])
-    if any(f in frase for f in FRASES_ON):
+    palabras = plano.split()
+    frase = " ".join(palabras[:MAX_PALABRAS_FRASE])
+    corto = len(palabras) <= MAX_PALABRAS_ORDEN_SUELTA
+    if _aparece(frase, FRASES_ON, corto):
         return "on"
-    if any(f in frase for f in FRASES_OFF):
+    if _aparece(frase, FRASES_OFF, corto):
         return "off"
     return ""
 

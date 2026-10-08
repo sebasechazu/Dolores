@@ -1276,6 +1276,18 @@ def _commit():
     assert "push" not in Path(quick.__file__).read_text(encoding="utf-8").split("def commit", 1)[1].split("async def", 1)[0].replace("Nunca hace push", "")
 
 
+@check("modo asistente: no se sale por una palabra suelta ('no me gusta trabajar') pero las órdenes siguen valiendo")
+def _modo_palabras_enteras():
+    from dolores import charla
+    for dicho in ("No, no me gusta trabajar, me gusta programar.", "él trabaja mucho de noche", "esta charla es larguísima",
+                  "hablamos de eso mañana si querés"):
+        assert charla.es_charla_explicito(dicho) == "", dicho
+    for dicho in ("modo desarrollador", "trabajemos", "volvamos al código", "programemos un rato"):
+        assert charla.es_charla_explicito(dicho) == "off", dicho
+    for dicho in ("modo asistente", "charlemos", "dale, charlame un rato", "charla"):
+        assert charla.es_charla_explicito(dicho) == "on", dicho
+
+
 @check("modo asistente: toda acción de la PC queda pendiente hasta el sí del dueño")
 def _asistente_confirma():
     import asyncio
