@@ -351,6 +351,8 @@ class Speaker:
         self.truncated = False
         self.spoken: list[str] = []
         self.queue: asyncio.Queue[str | None] = asyncio.Queue()
+        self._listas: asyncio.Queue[tuple[str, asyncio.Task] | None] = asyncio.Queue()
+        self._adelanto = asyncio.create_task(self._sintetizar_antes())
         self.worker = asyncio.create_task(self._run())
 
     def feed(self, delta: str) -> None:
@@ -386,10 +388,18 @@ class Speaker:
         for chunk in _split_long(clean):
             self.queue.put_nowait(chunk)
 
-    async def _run(self) -> None:
+    async def _sintetizar_antes(self) -> None:
+        """Arranca la síntesis de cada frase apenas llega, sin esperar a que la anterior termine de sonar:
+        así no queda un silencio entre frases mientras se sintetiza la siguiente."""
         while (sentence := await self.queue.get()) is not None:
+            self._listas.put_nowait((sentence, asyncio.create_task(synthesize_pcm(sentence))))
+        self._listas.put_nowait(None)
+
+    async def _run(self) -> None:
+        while (item := await self._listas.get()) is not None:
+            sentence, sintesis = item
             try:
-                pcm = await synthesize_pcm(sentence)
+                pcm = await sintesis
             except Exception:  # sin red / TTS caído
                 continue
             seconds = len(pcm) / (SAMPLE_RATE * 2)
