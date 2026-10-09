@@ -32,7 +32,15 @@
         const r = await fetch("/dolores-ready", { cache: "no-store" });
         try { lista = !!(await r.json()).ready; } catch (_) { lista = true; }  // un servidor sin este aviso: ya está
       } catch (_) {}  // sin conexión todavía: sigue cargando
-      if (lista) { if (state === "loading") setState("idle"); return; }
+      if (lista) {
+        if (state === "loading") {
+          setState("idle");
+          // Cargó todo: abre el micrófono solo para que el saludo se oiga sin tocar nada (Chrome arranca con
+          // --autoplay-policy en iniciar_dolores.bat y recuerda el permiso del micrófono). Si falla, queda el toque.
+          if (!returning) setTimeout(() => { if (!active && state === "idle") toggle(); }, 1500);
+        }
+        return;
+      }
       await new Promise((r) => setTimeout(r, 700));
     }
   })();

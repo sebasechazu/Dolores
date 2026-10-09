@@ -1109,19 +1109,29 @@ async def _preparar_y_saludar(st: dict) -> None:
         return
     await ui_state("listening" if st.get("mic") else "idle")
     # El pop del aviso es la única vez: si on_audio_start llama también, no vuelve a hablar.
-    if aviso := st.pop("aviso", None):  # primera vez en esta sesión: bienvenida o aviso de regreso, hablados
-        print("[voz] bienvenida hablada", flush=True)
+    if aviso := st.pop("aviso", None):  # primera vez en esta sesión: bienvenida o aviso de regreso
+        # Sin micrófono abierto no hubo ningún clic: Chrome no deja crear el reproductor de audio sin un gesto del
+        # usuario y la voz se perdía sin avisar. Se escribe ya y se dice en voz apenas toque el orbe.
+        hablar = bool(st.get("mic"))
+        print(f"[voz] bienvenida {'hablada' if hablar else 'escrita; la voz espera el primer toque (Chrome bloquea el audio sin gesto)'}", flush=True)
+        if not hablar:
+            st["saludo_sin_voz"] = aviso
         try:
-            await _bienvenida(aviso)
+            await _bienvenida(aviso, hablar)
         finally:
             st["saludo_hecho"] = True  # desde acá el vigía puede avisar mails, eventos y recordatorios
+    elif st.get("mic") and (pendiente := st.pop("saludo_sin_voz", None)):
+        print("[voz] bienvenida hablada tras el primer toque", flush=True)
+        voz = _speaker()
+        voz.feed(pendiente + "\n")
+        await voz.finish()
     elif st.get("mic") and _active():
         # Un sonido corto en vez de una frase: no tapa al usuario si empieza a hablar enseguida.
         # No cuenta para el half-duplex: dura menos que lo mínimo que el detector toma como voz.
         await _send_pcm(voice.chime_pcm(), "chime")
 
 
-async def _bienvenida(aviso: str) -> None:
+async def _bienvenida(aviso: str, hablar: bool = True) -> None:
     """La bienvenida hablada y, una vez por día, el resumen de la agenda, como UNA sola locución.
 
     Antes se decía el saludo, se esperaba la respuesta de Google (hasta 10 s) y recién ahí se empezaba a sintetizar el
