@@ -258,8 +258,7 @@ def _pregunta_mover_evento(a: dict) -> str:
 
 # nombre de la acción -> la pregunta de confirmación (fija, sin gastar un turno del modelo)
 _PREGUNTAS: dict[str, Callable[[dict], str]] = {
-    "pc_ejecutar": lambda a: (f"¿Ejecuto este comando: {_corto(a.get('comando'))}?"
-                              + _AVISO_CORTADO(str(a.get("comando", "")), 12)),
+    "pc_ejecutar": lambda a: "¿Ejecuto ese comando en tu PC? Decí leelo si querés el detalle.",
     "pc_abrir": lambda a: f"¿Abro {_corto(a.get('destino'), 6)}?",
     "pc_accion": lambda a: f"¿Hago la acción {_corto(a.get('accion'), 4)}?",
     "pc_cerrar_app": lambda a: f"¿Cierro {_corto(a.get('nombre'), 4)}?",
@@ -360,7 +359,8 @@ class Brain:
                 self.thread.pending_accion = {"nombre": nombre, "args": dict(args), "ejecutar": fn, "siempre": exige}
                 return _result(
                     f"pending_human_approval: {nombre} {json.dumps(args, ensure_ascii=False, default=str)[:300]} NO se hizo. "
-                    "Decile al dueño en UNA frase qué vas a hacer y preguntale si lo hacés. No llames a nada más: "
+                    f"Decile al dueño en UNA sola frase, casi textual: {pregunta_de(nombre, dict(args))} "
+                    "SIN citar comandos, rutas ni sintaxis técnica. No llames a nada más: "
                     "esperá su respuesta. Si dice sí, el sistema lo ejecuta y te avisa el resultado.")
             return envuelta
         return deco
