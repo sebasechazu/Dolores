@@ -178,6 +178,7 @@ class UIHooks:
     on_text: Callable[[str], Awaitable[None]]
     on_contract: Callable[[dict], Awaitable[None]]
     on_report: Callable[[ExecutionReport], Awaitable[None]]
+    on_tool: Callable[[str], Awaitable[None]] | None = None  # el cerebro empezó a usar esta herramienta (para contar qué hace)
 
 
 @dataclass
@@ -196,6 +197,7 @@ class ProjectThread:
     modo_debug: bool = False  # lo fija app.py en cada turno: el autodiagnóstico y los pendientes solo funcionan en modo debug
     web_request: tuple | None = None  # (consulta, motor): el cerebro pidió buscar en internet; la hace el investigador aparte
     escalar_motivo: str = ""  # el cerebro barato pidió pasar el turno a Claude (necesita_claude): lo atiende app.py
+    frase_dueno: str = ""  # lo último que dijo el dueño (lo fija app.py): una búsqueda hecha solo con sus palabras no filtra nada
     contaminado: bool = False  # la sesión ya leyó texto de terceros (mail, agenda, documento, pantalla): actuar pide el "sí"
 
 
@@ -218,6 +220,10 @@ def _result(text: str, error: bool = False) -> dict[str, Any]:
 def _corto(texto: object, palabras: int = 12) -> str:
     partes = str(texto or "").split()
     return " ".join(partes[:palabras]) + ("…" if len(partes) > palabras else "")
+
+
+_PALABRAS_DE_BUSQUEDA = {"hoy", "ahora", "ayer", "actual", "actuales", "ultimas", "últimas", "ultimo", "último", "reciente",
+                         "recientes", "noticias", "novedades", "actualidad", "2025", "2026", "esta", "semana"}  # relleno inofensivo
 
 
 def _AVISO_CORTADO(texto: str, limite: int) -> str:
@@ -347,13 +353,14 @@ class Brain:
         self.thread.notas.extend(notas)  # el modelo se entera en su próximo turno
         return frase
 
-    def _gate(self, nombre: str, siempre: bool = False, si_contaminado: bool = False, libre_en_asistente: bool = False):
+    def _gate(self, nombre: str, siempre: bool = False, si_contaminado: bool = False, libre_en_asistente: bool = False,
+              exento=None):
         """La herramienta no actúa: queda pendiente hasta que el dueño diga "sí" por voz. En modo asistente vale para
         todo lo que actúa; con siempre=True (enviar un mail, crear un evento) vale en cualquier modo; con
         si_contaminado=True, desde que la sesión leyó texto de terceros (un mail puede traer órdenes disfrazadas)."""
         def deco(fn):
             async def envuelta(args: dict) -> dict:
-                exige = siempre or (si_contaminado and self.thread.contaminado)
+                exige = siempre or (si_contaminado and self.thread.contaminado and not (exento and exento(args)))
                 if not exige and (libre_en_asistente or not self.thread.modo_asistente):
                     return await fn(args)
                 self.thread.pending_accion = {"nombre": nombre, "args": dict(args), "ejecutar": fn, "siempre": exige}
@@ -482,6 +489,8 @@ class Brain:
                     pending = ""
                 elif kind == "content_block_start" and ev.get("content_block", {}).get("type") == "tool_use":
                     pending = ""  # lo previo a una herramienta es nota de trabajo: no se habla
+                    if ui.on_tool:
+                        await ui.on_tool(str(ev["content_block"].get("name", "")))
                 elif kind == "content_block_delta" and ev.get("delta", {}).get("type") == "text_delta":
                     pending += ev["delta"]["text"]
                     # Una oración se habla en cuanto empieza la siguiente: la voz arranca mientras se
@@ -797,6 +806,12 @@ class Brain:
         """Internet, sin darle internet al cerebro: el cerebro PIDE la búsqueda y la hace el investigador aparte (web.py),
         una sesión descartable que solo puede leer la web. Al cerebro vuelve, a lo sumo, un resumen marcado como no confiable."""
 
+        def _solo_palabras_del_dueno(args: dict) -> bool:
+            # Contaminada la sesión, la consulta solo sale sin el "sí" si cada palabra es del dueño: nada de un mail se filtra.
+            dicho = set(re.findall(r"\w{3,}", self.thread.frase_dueno.lower()))
+            palabras = re.findall(r"\w{3,}", str(args.get("consulta", "")).lower())
+            return bool(palabras) and all(p in dicho or p in _PALABRAS_DE_BUSQUEDA for p in palabras)
+
         @tool("buscar_en_internet", (
             "Busca en internet o lee una página. No tenés internet vos: esto se lo pide al investigador aparte, que busca "
             "y dice el resultado por voz y por escrito. Usala cada vez que Sebastián pida buscar, investigar, averiguar o "
@@ -804,7 +819,7 @@ class Brain:
             "`a_fondo` solo si pide investigar a fondo o con Claude. Después NO digas nada: el sistema habla con el resultado."
         ), {"type": "object", "properties": {"consulta": {"type": "string"}, "a_fondo": {"type": "boolean"}},
             "required": ["consulta"]})
-        @self._gate("buscar_en_internet", si_contaminado=True, libre_en_asistente=True)
+        @self._gate("buscar_en_internet", si_contaminado=True, libre_en_asistente=True, exento=_solo_palabras_del_dueno)
         async def buscar_en_internet(args: dict) -> dict:
             # Con texto de terceros ya leído, la consulta podría llevar datos afuera (exfiltración por el buscador): pide el sí
             consulta = " ".join(str(args.get("consulta", "")).split())[:300]

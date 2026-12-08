@@ -331,7 +331,8 @@ def avisos_pendientes(minutos: int = 10, ahora: datetime | None = None) -> list[
         if not primera:
             frases.append(f"Llegó un mail de {_limpio(_remitente_corto(m['de']), 40)}: {_limpio(m['asunto'], 70)}.")
     corte = (ahora - timedelta(days=2)).isoformat()
-    _guardar_avisados({"eventos": {k: v for k, v in vistos_ev.items() if v > corte}, "mails": vistos_mail[-200:]})
+    _guardar_avisados({**datos, "eventos": {k: v for k, v in vistos_ev.items() if v > corte},  # **datos: conserva "resumen"
+                      "mails": vistos_mail[-200:]})
     return frases[:3]
 
 

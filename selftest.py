@@ -2062,8 +2062,92 @@ def _internet_pedido():
     r = asyncio.run(buscar.handler({"consulta": "mi clave es 1234"}))
     assert b.thread.web_request is None and "pending_human_approval" in r["content"][0]["text"]
     assert pregunta_de("buscar_en_internet", {"consulta": "mi clave es 1234"}).startswith("¿Busco en internet")
+    # contaminada pero con las palabras del dueño (+ relleno como "hoy"): busca sin preguntar; una palabra ajena sigue pidiendo el sí
+    b.thread.frase_dueno = "Okey, ¿tienes noticias de Argentina?"
+    asyncio.run(buscar.handler({"consulta": "noticias Argentina hoy"}))
+    assert b.thread.web_request == ("noticias Argentina hoy", "minimax")
+    b.thread.web_request = None
+    r = asyncio.run(buscar.handler({"consulta": "noticias Argentina clave1234"}))
+    assert b.thread.web_request is None and "pending_human_approval" in r["content"][0]["text"]
     app_src = (Path(__file__).parent / "app.py").read_text(encoding="utf-8")
     assert "thread.web_request" in app_src and "_buscar_en_la_web(consulta, motor, speak)" in app_src
+
+
+@check("narrador: en turnos largos cuenta por voz qué hace (según la herramienta); si el turno es corto o ella habla, calla")
+def _narrador():
+    import asyncio
+    import app
+
+    dichas = []
+
+    class Falso:
+        def feed(self, t): dichas.append(t)
+        async def finish(self): pass
+
+    estado = {}
+    viejos = (app._speaker, app._state, app.NARRAR_ESPERA_S, app.NARRAR_CADA_S, app.NARRAR_TICK_S)
+    app._speaker, app._state = (lambda *a, **k: Falso()), (lambda: estado)
+    app.NARRAR_ESPERA_S = app.NARRAR_CADA_S = 0.05
+    app.NARRAR_TICK_S = 0.01
+    try:
+        async def corto():
+            await app._Narrador(True).parar()
+
+        async def largo(frases):
+            n = app._Narrador(True, ("a", "b"))
+            await asyncio.sleep(0.15)
+            n.fijar(frases)
+            await asyncio.sleep(0.15)
+            await n.parar()
+
+        async def mudo():
+            n = app._Narrador(False)
+            await asyncio.sleep(0.2)
+            await n.parar()
+
+        async def hablando():
+            estado["voz_fin"] = __import__("time").monotonic() + 0.3  # ella está hablando de verdad
+            n = app._Narrador(True)
+            await asyncio.sleep(0.2)
+            await n.parar()
+
+        asyncio.run(corto()); assert dichas == [], "turno corto: no habla"
+        asyncio.run(mudo()); assert dichas == [], "sin voz: no habla"
+        asyncio.run(hablando()); assert dichas == [], "mientras ella habla, el narrador calla"
+        async def ocioso_ocupado():
+            estado["ocupada"] = True  # el dueño está en un turno: un aviso de fondo no habla
+            async with app._narracion(True, ("f",), ocioso=True):
+                await asyncio.sleep(0.2)
+
+        asyncio.run(ocioso_ocupado()); assert dichas == [], "tarea de fondo: no pisa un turno"
+        estado.clear()
+
+        async def ocioso_libre():
+            async with app._narracion(True, ("f",), ocioso=True):
+                await asyncio.sleep(0.2)
+
+        asyncio.run(ocioso_libre()); assert dichas and dichas[0] == "f", "tarea de fondo lenta: cuenta qué hace"
+        dichas.clear()
+        asyncio.run(largo(("x",)))
+        assert dichas[0] == "a" and "x" in dichas and len(dichas) <= app.NARRAR_MAX, dichas
+        assert "mails" in app._frases_de("mcp__dolores__gmail_buscar")[0]
+        assert "código" in app._frases_de("Grep")[0] and app._frases_de("algo_nuevo") == app._FRASES_PENSANDO
+    finally:
+        app._speaker, app._state, app.NARRAR_ESPERA_S, app.NARRAR_CADA_S, app.NARRAR_TICK_S = viejos
+
+
+@check("google: los avisos del vigía no borran el resumen del día (si no, cada reinicio lo repetía)")
+def _avisos_conservan_resumen():
+    from dolores import google
+    viejos = (google.AVISADOS, google.eventos, google.buscar)
+    google.AVISADOS = Path(tempfile.mkdtemp()) / "avisados.json"
+    google.AVISADOS.write_text('{"mails": [], "eventos": {}, "resumen": "2026-10-17"}', encoding="utf-8")
+    google.eventos, google.buscar = (lambda *a, **k: []), (lambda *a, **k: [])
+    try:
+        google.avisos_pendientes()
+        assert google._avisados().get("resumen") == "2026-10-17", google._avisados()
+    finally:
+        google.AVISADOS, google.eventos, google.buscar = viejos
 
 
 @check("capacidades: se calculan de las herramientas reales de cada cerebro (no de una lista escrita a mano)")

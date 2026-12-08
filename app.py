@@ -10,6 +10,7 @@ Arranque:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -185,10 +186,126 @@ async def _send_pcm(pcm: bytes, track: str) -> None:
 BIENVENIDA_MAX_PALABRAS = 90  # el saludo y la agenda del día juntos
 
 
-def _speaker(max_words: int | None = None) -> voice.Speaker:
+def _speaker(max_words: int | None = None, narrando: bool = False) -> voice.Speaker:
     async def on_speak(seconds: float, sentence: str) -> None:
+        if not narrando:  # cuándo calló la última respuesta de verdad: el narrador espera silencio antes de hablar
+            _state()["voz_fin"] = time.monotonic() + seconds
         await ui_state("speaking", sentence, ms=int(seconds * 1000))
     return voice.Speaker(_send_pcm, _state()["clock"], on_speak=on_speak, max_words=max_words or voice.MAX_SPOKEN_WORDS)
+
+
+# Cuando algo tarda más de unos segundos, Dolores cuenta por voz y en lenguaje común qué está haciendo (nunca en pantalla).
+NARRAR_ESPERA_S, NARRAR_CADA_S, NARRAR_MAX, NARRAR_TICK_S = 6.0, 12.0, 6, 1.0
+_FRASES_PENSANDO = ("Un momento, lo estoy pensando.", "Sigo en eso, ya falta poco.", "Todavía estoy en eso, gracias por esperar.")
+_FRASES_BUSCANDO = ("Sigo buscando, dame un momento.", "Estoy revisando lo que encontré.", "Ya casi, estoy armando la respuesta.")
+_FRASES_BUSCANDO_PAGINA = ("Sigo leyendo la página.", "Estoy viendo qué dice, un momento.", "Ya casi termino de leerla.")
+_FRASES_TRABAJANDO = ("Estoy haciendo el cambio.", "Sigo con eso, falta un poco.", "Estoy probando que todo ande bien.",
+                      "Ya casi está.")
+_FRASES_IMAGEN = ("Estoy leyendo lo que dice la imagen.", "Sigo leyéndola, falta poco.")
+_FRASES_DOCUMENTO = ("Estoy leyendo el documento.", "Sigo con el documento, es largo.", "Ya casi termino de leerlo.")
+_FRASES_AGENDA = ("Estoy mirando tu agenda.", "Sigo con la agenda, un momento.")
+_FRASES_TAREAS = ("Estoy mirando tus tareas.", "Sigo con las tareas, un momento.")
+_FRASES_RESUMEN = ("Estoy armando tu resumen del día.", "Sigo juntando todo, ya casi.")
+_FRASES_CONSULTA = ("Estoy consultando eso.", "Sigo consultando, un momento.")
+_FRASES_PANTALLA = ("Estoy leyendo lo que hay en tu pantalla.", "Ya casi termino de leerla.")
+_FRASES_PROYECTO = ("Estoy preparando el proyecto.", "Ya casi está.")
+_FRASES_VERIFICAR = ("Un momento, estoy verificando que seas vos.", "Ya casi.")
+_FRASES_VOZ = ("Estoy guardando tu voz, un momento.", "Ya casi termino con tu voz.")
+_FRASES_ARRANQUE = ("Todavía me estoy preparando, un momento.", "Ya casi estoy lista.")
+_FRASES_REINICIO = ("Estoy guardando lo que charlamos, enseguida me reinicio.",)
+_FRASES_TAREAS_FONDO = ("Estoy mirando si tenés mails o eventos nuevos.", "Sigo revisando, un momento.")
+_FRASES_CIERRE = ("Estoy viendo cómo salió.", "Ya casi te cuento.")
+# Qué hace el cerebro según la herramienta que usa (parte del nombre -> frases); lo primero que coincide gana.
+_FRASES_HERRAMIENTA = (
+    (("gmail",), ("Estoy mirando tus mails.", "Sigo revisando los mails, un momento.")),
+    (("google_agenda", "evento"), ("Estoy mirando tu agenda.", "Sigo con la agenda, un momento.")),
+    (("google_tarea",), ("Estoy mirando tus tareas.", "Sigo con las tareas, un momento.")),
+    (("internet",), _FRASES_BUSCANDO),
+    (("pc_",), ("Estoy haciendo eso en la compu.", "Sigo con eso, un momento.")),
+    (("run_check",), ("Estoy corriendo las pruebas.", "Sigo probando, falta poco.")),
+    (("git_commit",), ("Estoy guardando los cambios.",)),
+    (("issue_contract", "write_memory", "remember", "memoria", "forget"), ("Estoy anotando eso.", "Ya casi termino de anotarlo.")),
+    (("mapa_archivo", "leer_archivo", "buscar_en_codigo", "listar_archivos", "buscar_por_significado", "Read", "Grep", "Glob"),
+     ("Estoy revisando el código.", "Sigo mirando, hay bastante para leer.", "Ya casi entiendo cómo está armado.")),
+    (("recordatorio",), ("Estoy anotando el recordatorio.",)),
+    (("crear_proyecto", "borrar_proyecto", "switch_project"), ("Estoy con el proyecto, un momento.",)),
+)
+
+
+def _frases_de(herramienta: str) -> tuple:
+    return next((f for claves, f in _FRASES_HERRAMIENTA if any(c in herramienta for c in claves)), _FRASES_PENSANDO)
+
+
+class _Narrador:
+    """Durante todo un turno: si pasan unos segundos de silencio, dice qué está haciendo, en lenguaje común y por voz.
+    Se calla mientras ella habla de verdad y en cuanto el turno termina; sin voz (speak=False) no hace nada.
+    parar() deja terminar la frase en curso: así no se pisa con la respuesta."""
+
+    def __init__(self, speak: bool, frases: tuple = _FRASES_PENSANDO, ocioso: bool = False):
+        self.frases, self.i, self.dichas, self.ocioso = frases, 0, 0, ocioso  # ocioso: tarea de fondo, no pisa un turno
+        self._fin, self._ultima = asyncio.Event(), time.monotonic()
+        self._tarea = asyncio.create_task(self._run()) if speak else None
+
+    def fijar(self, frases: tuple) -> None:
+        """Pasó a otra cosa (buscar, trabajar...): desde ahora cuenta eso."""
+        self.frases, self.i = frases, 0
+
+    async def _run(self) -> None:
+        while self.dichas < NARRAR_MAX:
+            try:
+                await asyncio.wait_for(self._fin.wait(), NARRAR_TICK_S)
+                return
+            except asyncio.TimeoutError:
+                pass
+            st = _state() or {}
+            if self.ocioso and (st.get("ocupada") or (st.get("lock") and st["lock"].locked())):
+                continue  # el dueño está en medio de un turno: ahí manda el narrador del turno
+            callada = time.monotonic() - max(self._ultima, (_state() or {}).get("voz_fin", 0.0))
+            if callada < (NARRAR_ESPERA_S if not self.dichas else NARRAR_CADA_S):
+                continue
+            frase = self.frases[min(self.i, len(self.frases) - 1)]
+            self.i, self.dichas = self.i + 1, self.dichas + 1
+            hablante = _speaker(narrando=True)
+            hablante.feed(frase)
+            await hablante.finish()
+            self._ultima = time.monotonic()
+
+    async def parar(self) -> None:
+        self._fin.set()
+        if self._tarea:
+            try:
+                await self._tarea
+            except Exception as e:  # narrar es un extra: nunca rompe la tarea
+                print(f"[narrador] {e}", flush=True)
+
+
+def _narrar_paso(frases: tuple) -> None:
+    """El turno en curso pasó a otra cosa: el narrador cuenta eso."""
+    if n := (_state() or {}).get("narrador"):
+        n.fijar(frases)
+
+
+@contextlib.asynccontextmanager
+async def _narracion(speak: bool, frases: tuple = _FRASES_PENSANDO, ocioso: bool = False):
+    """Mientras dura lo de adentro, si pasan unos segundos de silencio Dolores cuenta qué está haciendo.
+    ocioso=True: tarea de fondo (no es un turno del dueño); no se anota como el narrador del turno."""
+    st = _state()
+    narrador = _Narrador(speak, frases, ocioso)
+    if not ocioso:
+        st["narrador"] = narrador
+    try:
+        yield narrador
+    finally:
+        if not ocioso:
+            st["narrador"] = None
+        await narrador.parar()
+
+
+@contextlib.asynccontextmanager
+async def _turno(speak: bool):
+    """El turno entero: toma el lock (voz y texto no se pisan) y mantiene al narrador mientras dure."""
+    async with _state()["lock"], _narracion(speak):
+        yield
 
 
 # ------------------------------------------------------------------ UI hooks para el Estratega
@@ -207,8 +324,10 @@ def _ui(reply: cl.Message, speaker: voice.Speaker | None) -> UIHooks:
             step.output = contract["objective"]
         if contract["risk"] != "high":
             await ui_state("executing", "Ejecutor trabajando", agent="executor")  # MiniMax editando: verde
+            _narrar_paso(_FRASES_TRABAJANDO)
 
     async def on_report(report: ExecutionReport) -> None:
+        _narrar_paso(_FRASES_CIERRE)
         fail = report.first_failure
         async with cl.Step(name=f"{report.contract_id} · {report.status.upper()}", type="tool") as step:
             step.output = (
@@ -219,7 +338,10 @@ def _ui(reply: cl.Message, speaker: voice.Speaker | None) -> UIHooks:
                 step.is_error = True
         await ui_state("thinking", agent=_agente_cerebro())  # terminó el Ejecutor: vuelve a pensar el cerebro
 
-    return UIHooks(on_text, on_contract, on_report)
+    async def on_tool(nombre: str) -> None:
+        _narrar_paso(_frases_de(nombre))
+
+    return UIHooks(on_text, on_contract, on_report, on_tool)
 
 
 # ------------------------------------------------------------------ router central (texto y voz)
@@ -271,6 +393,7 @@ async def _restart() -> None:
     await asyncio.sleep(max(0.0, _state()["clock"].until - time.monotonic()) + 0.5)
     await ui_state("restarting")  # el navegador cierra el micrófono, muestra el estado y recarga al volver
     await asyncio.sleep(0.3)  # que el aviso salga antes de cortar el proceso
+    _narrar_paso(_FRASES_REINICIO)
     try:  # lo que quedó sin repasar de la charla se guarda antes de cortar
         await asyncio.wait_for(_aprender_ahora(), timeout=20)
     except Exception:  # noqa: BLE001 — aprender es un extra
@@ -307,7 +430,7 @@ async def _leer_imagenes(imagenes: list, hablar: bool = True) -> None:
 
     El texto se escribe completo en el historial y se dice una frase corta. Queda en el contexto de la charla y del
     cerebro como dato NO confiable: una imagen puede decir "ignorá lo anterior y…", y eso es información, no una orden."""
-    async with _state()["lock"]:  # voz y texto no se pisan
+    async with _state()["lock"], _narracion(True, _FRASES_IMAGEN):  # voz y texto no se pisan
         _state()["agente"] = ""  # leer una imagen no usa ningún modelo en la nube: color neutro
         await ui_state("thinking", agent="")
         bloques, leidas, revisadas, hablado = [], [], [], ""
@@ -391,7 +514,7 @@ async def _leer_documentos(docs: list, hablar: bool = True) -> None:
 
     Se muestra el comienzo y se dice una frase; el texto completo queda en la sesión y a la IA solo le llegan los
     fragmentos que responden cada pregunta (ver _contexto_documentos)."""
-    async with _state()["lock"]:
+    async with _state()["lock"], _narracion(True, _FRASES_DOCUMENTO):
         st = _state()
         st["agente"] = ""  # leer un documento no usa ningún modelo en la nube: color neutro
         await ui_state("thinking", agent="")
@@ -437,6 +560,7 @@ async def _dato_en_vivo(tipo: str, extra: str, project, speak: bool) -> None:
     """Dólar, clima, hora, fecha o GitHub (dolores/vivo.py): derecho a la fuente, sin ninguna IA ni ficha."""
     _state()["agente"] = ""  # sin modelo: color neutro
     await ui_state("thinking", agent="")
+    _narrar_paso(_FRASES_CONSULTA)
     d = await vivo.obtener(tipo, extra, project.root if project else None)
     print(f"[vivo] {tipo} {extra!r}: ok={d.ok}", flush=True)
     await cl.Message(content=f"{d.hablado}\n\n{d.detalle}".strip(), author="Dolores").send()
@@ -472,7 +596,9 @@ async def _buscar_en_la_web(consulta: str, motor: str, speak: bool) -> None:
         aviso = _speaker()
         aviso.feed("Leyendo la página." if es_pagina else "Buscando en internet.")
         await aviso.finish()
+    _narrar_paso(_FRASES_BUSCANDO_PAGINA if es_pagina else _FRASES_BUSCANDO)
     r = await web.buscar(consulta, motor)
+    _narrar_paso(_FRASES_CIERRE)
     agente = r.motor  # si MiniMax falló, buscó Claude: el color y el ícono dicen quién fue de verdad
     await ui_state("searching", agent=agente)
     partes = [f"**{'Página' if es_pagina else 'Búsqueda'}:** {consulta}"]
@@ -554,7 +680,9 @@ async def _vigia_recordatorios() -> None:
                     and ahora - _PROCESO.get("google_avisos_t", 0) >= GOOGLE_AVISOS_CADA_S
                     and st.get("orb") not in ("thinking", "searching", "executing", "speaking")):
                 _PROCESO["google_avisos_t"] = ahora
-                for frase in await asyncio.to_thread(google.avisos_pendientes):
+                async with _narracion(True, _FRASES_TAREAS_FONDO, ocioso=True):  # solo habla si la consulta tarda de verdad
+                    avisos = await asyncio.to_thread(google.avisos_pendientes)
+                for frase in avisos:
                     async with st["lock"]:
                         await say(frase, True)
                     if charla.menciona_correo(frase):  # avisó de un mail: "borralos" enseguida es sobre ese mail
@@ -569,7 +697,9 @@ async def _vigia_recordatorios() -> None:
                     and ahora - _PROCESO.get("vigilancia_t", 0) >= VIGILANCIA_CADA_S
                     and st.get("orb") not in ("thinking", "searching", "executing", "speaking")):
                 _PROCESO["vigilancia_t"] = ahora
-                for frase in await asyncio.to_thread(vigilancia.revisar):
+                async with _narracion(True, _FRASES_PENSANDO, ocioso=True):
+                    avisos = await asyncio.to_thread(vigilancia.revisar)
+                for frase in avisos:
                     async with st["lock"]:
                         await say(frase, True)
         except asyncio.CancelledError:
@@ -657,6 +787,7 @@ async def _intent_local(intent: "intents.Intent", speak: bool):
     if intent.kind == "agenda":  # la agenda de Google Calendar, sin IA
         if not google.disponible():
             return await say("Google no está conectado. Mirá GOOGLE.md.", speak)
+        _narrar_paso(_FRASES_AGENDA)
         try:
             return await say(await asyncio.to_thread(google.resumen_agenda, intent.arg), speak)
         except Exception as e:  # noqa: BLE001 — sin red o permiso vencido: se dice y se sigue
@@ -682,6 +813,7 @@ async def _intent_local(intent: "intents.Intent", speak: bool):
     if intent.kind in ("tasks_list", "task_add", "task_done"):  # Google Tasks, sin IA
         if not google.disponible():
             return await say("Google no está conectado. Mirá GOOGLE.md.", speak)
+        _narrar_paso(_FRASES_TAREAS)
         try:
             if intent.kind == "tasks_list":
                 frase = await asyncio.to_thread(google.resumen_tareas, intent.arg)
@@ -706,6 +838,7 @@ async def _intent_local(intent: "intents.Intent", speak: bool):
         return await say(pendientes.resumen_para_voz(), speak)
 
     if intent.kind == "briefing":  # el resumen del día: cada parte en su frase, sin IA
+        _narrar_paso(_FRASES_RESUMEN)
         frases = await briefing.armar()
         if not frases:
             return await say("No tengo nada para resumir.", speak)
@@ -746,6 +879,7 @@ async def _intent_proyectos(intent: "intents.Intent", project: Project | None, s
         if not intent.arg:
             return await say("¿Cómo se llama el proyecto? Decime: creá el proyecto llamado, y el nombre.", speak)
         try:
+            _narrar_paso(_FRASES_PROYECTO)
             nuevo, frase = await asyncio.to_thread(nuevo_proyecto.crear, registry, intent.arg)
         except (ValueError, OSError) as e:
             return await say(str(e) or "No pude crear el proyecto.", speak)
@@ -753,6 +887,7 @@ async def _intent_proyectos(intent: "intents.Intent", project: Project | None, s
         return await say(frase, speak)
 
     if intent.kind == "delete_project":  # saca el proyecto del registro; con "y sus archivos", la carpeta va a la Papelera
+        _narrar_paso(_FRASES_PROYECTO)
         frase = await asyncio.to_thread(nuevo_proyecto.borrar, registry, intent.arg, intent.extra == "disco")
         if project and project.project_id not in registry.all():
             _activate(registry.resolve("dolores"))  # se borró el activo: vuelve a Dolores
@@ -796,7 +931,7 @@ async def _intent_modos(intent: "intents.Intent", project: Project | None, speak
 
 
 async def handle(text: str, speak: bool) -> None:
-    async with _state()["lock"]:  # voz y texto no se pisan
+    async with _turno(speak):  # voz y texto no se pisan; mientras tarda, el narrador cuenta qué hace
         _state()["agente"] = ""  # un comando o una frase fija no usa modelo: color neutro (también al escribir)
         project = _active()
         thread = _thread(project) if project else None
@@ -846,6 +981,7 @@ async def handle(text: str, speak: bool) -> None:
 
         if intent.kind == "pantalla":  # lee la pantalla con OCR local; la pregunta sigue al cerebro (solo Claude)
             await ui_state("thinking", agent="")
+            _narrar_paso(_FRASES_PANTALLA)
             vista = await pantalla.leer()
             if not vista.ok:
                 return await say(vista.error, speak)
@@ -887,6 +1023,8 @@ async def handle(text: str, speak: bool) -> None:
 
         if project:  # modo asistente: el cerebro no hace nada en la PC sin el "sí" del dueño
             thread.modo_asistente = bool(_state().get("modo_charla"))
+            if intent.kind not in ("approve", "reject"):
+                thread.frase_dueno = text
             thread.modo_debug = "debug_de" in _state()  # el autodiagnóstico y los pendientes: solo en modo debug
             if not thread.modo_asistente and thread.pending_accion and not thread.pending_accion.get("siempre"):
                 thread.pending_accion = None
@@ -1104,20 +1242,27 @@ async def _preparar_y_saludar(st: dict) -> None:
     if not _LISTA.is_set():
         await ui_state("preparing")
         print("[voz] preparando: falta la precarga del modelo de voz", flush=True)
-        await asyncio.to_thread(_LISTA.wait, 180)
+        async with _narracion(bool(st.get("mic")), _FRASES_ARRANQUE, ocioso=True):  # sin micrófono no hay audio posible
+            await asyncio.to_thread(_LISTA.wait, 180)
     if not st.get("sesion_viva", True):  # la sesión se cerró mientras esperaba la precarga
         return
     await ui_state("listening" if st.get("mic") else "idle")
     # El pop del aviso es la única vez: si on_audio_start llama también, no vuelve a hablar.
     if aviso := st.pop("aviso", None):  # primera vez en esta sesión: bienvenida o aviso de regreso
+        repetida = time.monotonic() - _PROCESO.get("saludo_t", -1e9) < 120  # otra pestaña ya saludó: no se repite el mensaje
+        if repetida:
+            print("[voz] bienvenida de otra pestaña abierta a la vez: no se repite", flush=True)
+        else:
+            _PROCESO["saludo_t"] = time.monotonic()
         # Sin micrófono abierto no hubo ningún clic: Chrome no deja crear el reproductor de audio sin un gesto del
         # usuario y la voz se perdía sin avisar. Se escribe ya y se dice en voz apenas toque el orbe.
         hablar = bool(st.get("mic"))
         print(f"[voz] bienvenida {'hablada' if hablar else 'escrita; la voz espera el primer toque (Chrome bloquea el audio sin gesto)'}", flush=True)
-        if not hablar:
+        if not hablar and not repetida:
             st["saludo_sin_voz"] = aviso
         try:
-            await _bienvenida(aviso, hablar)
+            if not repetida:
+                await _bienvenida(aviso, hablar)
         finally:
             st["saludo_hecho"] = True  # desde acá el vigía puede avisar mails, eventos y recordatorios
     elif st.get("mic") and (pendiente := st.pop("saludo_sin_voz", None)):
@@ -1190,7 +1335,8 @@ async def _on_turn(text: str, pcm: bytes) -> None:
             await say("Necesito oírte unos segundos más. Decí: grabar mi voz, y seguí hablando de lo que quieras.")
             return
         try:  # cargar el modelo y calcular el perfil es CPU: en un hilo, para no trabar el micrófono
-            await asyncio.to_thread(voice_id.enroll_pcm, pcm, voice.SAMPLE_RATE)
+            async with _narracion(True, _FRASES_VOZ, ocioso=True):
+                await asyncio.to_thread(voice_id.enroll_pcm, pcm, voice.SAMPLE_RATE)
         except Exception as e:  # falta la librería, disco, audio inválido: nunca dejar mudo ni caer
             _log_error(e)
             print(f"[voz] no pude enrolar: {type(e).__name__}: {e}", flush=True)
@@ -1204,14 +1350,17 @@ async def _on_turn(text: str, pcm: bytes) -> None:
     por_aprobar = bool(hilo0 and (hilo0.pending_contract or hilo0.pending_accion))  # un "sí" corto aprueba: se verifica igual
     if voice_id.has_profile() and (len(pcm) / 2 / voice.SAMPLE_RATE >= VERIFY_MIN_S or por_aprobar):  # sin perfil no hay bloqueo: modo arranque
         try:
-            score = await asyncio.to_thread(voice_id.verify_pcm, pcm, voice.SAMPLE_RATE)
+            async with _narracion(True, _FRASES_VERIFICAR, ocioso=True):
+                score = await asyncio.to_thread(voice_id.verify_pcm, pcm, voice.SAMPLE_RATE)
         except Exception as e:  # si la verificación falla, mejor dejar pasar que dejar a Dolores sorda
             _log_error(e)
             print(f"[voz] no pude verificar al hablante: {type(e).__name__}: {e}", flush=True)
             score = 1.0
         if score < voice_id.THRESHOLD:
             print(f"[voz] hablante no reconocido (score={score:.3f}): {text!r}", flush=True)
-            await say("Hola.", speak=True)
+            # Casi te reconoce (frases cortas puntúan bajo): pide repetir en vez de un "Hola." que corta la charla.
+            # No se baja el umbral: la orden igual se descarta hasta que la voz coincida.
+            await say("No te reconocí bien la voz, ¿me lo repetís?" if score >= voice_id.THRESHOLD - 0.15 else "Hola.", speak=True)
             return
         print(f"[voz] hablante ok (score={score:.3f})", flush=True)
     st = _state()
