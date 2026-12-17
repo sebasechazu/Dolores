@@ -38,6 +38,18 @@ if not os.getenv("DOLORES_NO_WARMUP"):  # (el autotest no toca el registro real)
 TURNO_CHAT_MAX = 24  # cuántos mensajes de charla recuerda la sesión (en memoria; al arrancar se retoma el diario del día)
 ENROLL_MIN_S = 3.0  # audio mínimo para enrolar la voz: el embedding de una frase corta es poco confiable
 VERIFY_MIN_S = 2.0  # con menos audio el embedding es poco fiable: solo se verifica si hay algo por aprobar (ahí un "sí" corto cuenta)
+# Órdenes que tocan la PC o los proyectos: con perfil guardado se verifica la voz aunque el audio sea corto.
+INTENTS_SENSIBLES = {"delete_project", "debug_on", "open_app"}
+SISTEMA_SENSIBLE = {"apagar", "suspender"}
+
+
+def _exige_verificacion(intent: intents.Intent, segundos: float, por_aprobar: bool) -> bool:
+    """¿Hay que verificar al hablante antes de dejar pasar el turno? Sin perfil no hay bloqueo: modo arranque."""
+    if not voice_id.has_profile():
+        return False
+    if segundos >= VERIFY_MIN_S or por_aprobar:  # un "sí" corto aprueba: se verifica igual
+        return True
+    return intent.kind in INTENTS_SENSIBLES or (intent.kind == "system" and intent.arg in SISTEMA_SENSIBLE)
 
 
 # Chainlit deja cors_allowed_origins=[] en su socket.io, y en engine.io una lista vacía APAGA la validación: cualquier
@@ -118,6 +130,12 @@ def _active() -> Project | None:
 def _thread(project: Project) -> ProjectThread:
     # Un hilo por proyecto: el historial de A jamás entra al prompt de B.
     return _state()["threads"].setdefault(project.project_id, ProjectThread())
+
+
+def _contaminar() -> None:
+    """Lo que entra al cerebro desde afuera (una imagen, la web) es dato de terceros: avisa al hilo activo."""
+    if proyecto := _active():
+        _thread(proyecto).contaminado = True
 
 
 def _historial_charla() -> deque:
@@ -462,6 +480,7 @@ async def _leer_imagenes(imagenes: list, hablar: bool = True) -> None:
             st.setdefault("para_cerebro", []).extend(extra)
             del st["para_cerebro"][:-6]
             st["pregunta_brain"] = False
+            _contaminar()  # el texto de la imagen lo escribió alguien más
         if hablar and hablado:
             speaker = _speaker()
             speaker.feed(hablado)
@@ -621,6 +640,7 @@ async def _buscar_en_la_web(consulta: str, motor: str, speak: bool) -> None:
         _historial_charla().extend(extra)
         st.setdefault("para_cerebro", []).extend(extra)
         del st["para_cerebro"][:-6]
+        _contaminar()  # lo que se encontró en internet lo escribió alguien más
     chatlog.log_turn((_active().project_id if _active() else "sin_proyecto"), "dolores", r.hablado)
 
 
@@ -1328,12 +1348,24 @@ async def _on_partial(text: str) -> None:
 
 
 async def _on_turn(text: str, pcm: bytes) -> None:
-    if intents.parse(text, pending_approval=False).kind == "enroll_voice":
+    intent = intents.parse(text, pending_approval=False)
+    if intent.kind == "enroll_voice":
         segundos = len(pcm) / 2 / voice.SAMPLE_RATE  # PCM16 mono
         if segundos < ENROLL_MIN_S:  # con menos audio el perfil sale flojo y después no te reconoce
             print(f"[voz] enrolamiento corto: {segundos:.1f}s", flush=True)
             await say("Necesito oírte unos segundos más. Decí: grabar mi voz, y seguí hablando de lo que quieras.")
             return
+        if voice_id.has_profile():  # re-enrolar es cambiar la llave: solo con la voz que ya está guardada
+            try:
+                score = await asyncio.to_thread(voice_id.verify_pcm, pcm, voice.SAMPLE_RATE)
+            except Exception as e:  # ante la duda no se pisa el perfil: el dueño sigue entrando con el que hay
+                _log_error(e)
+                print(f"[voz] no pude verificar para re-enrolar: {type(e).__name__}: {e}", flush=True)
+                await say("No pude verificar tu voz. Tu perfil quedó como estaba.")
+                return
+            if score < voice_id.THRESHOLD:
+                print(f"[voz] re-enrolamiento rechazado (score={score:.3f})", flush=True)
+                return  # voz ajena: el perfil no se toca
         try:  # cargar el modelo y calcular el perfil es CPU: en un hilo, para no trabar el micrófono
             async with _narracion(True, _FRASES_VOZ, ocioso=True):
                 await asyncio.to_thread(voice_id.enroll_pcm, pcm, voice.SAMPLE_RATE)
@@ -1348,7 +1380,7 @@ async def _on_turn(text: str, pcm: bytes) -> None:
     st0, proyecto0 = _state(), _active()
     hilo0 = st0["threads"].get(proyecto0.project_id) if proyecto0 else None
     por_aprobar = bool(hilo0 and (hilo0.pending_contract or hilo0.pending_accion))  # un "sí" corto aprueba: se verifica igual
-    if voice_id.has_profile() and (len(pcm) / 2 / voice.SAMPLE_RATE >= VERIFY_MIN_S or por_aprobar):  # sin perfil no hay bloqueo: modo arranque
+    if _exige_verificacion(intent, len(pcm) / 2 / voice.SAMPLE_RATE, por_aprobar):
         try:
             async with _narracion(True, _FRASES_VERIFICAR, ocioso=True):
                 score = await asyncio.to_thread(voice_id.verify_pcm, pcm, voice.SAMPLE_RATE)

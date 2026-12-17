@@ -3,7 +3,7 @@
   "configurations": [
     {
       "name": "dolores",
-      "runtimeExecutable": "C:\\Dolores\\.venv\\Scripts\\python.exe",
+      "runtimeExecutable": ".venv\\Scripts\\python.exe",
       "runtimeArgs": ["run_dolores.py"],
       "port": 8000
     }

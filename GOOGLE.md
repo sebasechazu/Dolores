@@ -17,7 +17,7 @@ Se hace una sola vez, unos 10 minutos. Todo queda en tu PC (`memoria\google\`, q
 ## 3. Credenciales
 1. **APIs y servicios → Credenciales → Crear credenciales → ID de cliente de OAuth**.
 2. Tipo de aplicación: **App de escritorio**. Nombre: `Dolores`.
-3. **Descargá el JSON** y guardalo como `C:\Dolores\memoria\google\credentials.json` (creá la carpeta si no existe).
+3. **Descargá el JSON** y guardalo como `<carpeta del repo>\memoria\google\credentials.json` (creá la carpeta si no existe).
 
 ## 4. Autorizar
 ```

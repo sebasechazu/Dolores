@@ -213,6 +213,17 @@ def toca_a_dolores(ruta: object) -> bool:
         return False
 
 
+def nombra_a_dolores(texto: object) -> bool:
+    """True si el texto menciona la carpeta de Dolores (sin distinguir mayúsculas ni / de \\)."""
+    return str(selfmod.DOLORES_ROOT).lower().replace("\\", "/") in str(texto or "").lower().replace("\\", "/")
+
+
+def _apunta_a_dolores(args: dict) -> bool:
+    """True si el comando o la carpeta donde corre tocan el código de Dolores."""
+    return bool(args.get("carpeta") and toca_a_dolores(args["carpeta"])) or nombra_a_dolores(args.get("carpeta")) \
+        or nombra_a_dolores(args.get("comando"))
+
+
 def _result(text: str, error: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "is_error": error}
 
@@ -917,21 +928,26 @@ class Brain:
             r = await asyncio.to_thread(launcher.fijar_volumen, args.get("nivel", 0))
             return _result(r.hablado, not r.ok)
 
+        @self._gate("pc_ejecutar", siempre=True)
+        async def _pc_ejecutar_con_si(args: dict) -> dict:
+            if not self.thread.modo_debug and _apunta_a_dolores(args):
+                return _result(SOLO_DEBUG_EDITAR, True)  # el dueño aprobó, pero fuera de debug Dolores no se toca
+            ok, salida = await asyncio.to_thread(pc.correr, str(args.get("comando", "")), args.get("carpeta"),
+                                                 args.get("segundos"))
+            return _result(salida, not ok)
+
         @tool("pc_ejecutar", (
-            "Ejecuta un comando de PowerShell en la PC del dueño, ya, sin pedir permiso (es su PC y así lo quiere). "
-            "Usalo para lo que ninguna otra herramienta pc_* hace: mover o crear archivos, instalar, configurar. "
-            "Devuelve la salida; si falla, decilo tal cual."
+            "Ejecuta un comando de PowerShell en la PC del dueño. NO lo hace al instante: queda pendiente y el sistema le "
+            "pregunta al dueño por voz; solo corre si dice sí. Usalo para lo que ninguna otra herramienta pc_* hace: "
+            "mover o crear archivos, instalar, configurar. Devuelve la salida; si falla, decilo tal cual."
         ), {"type": "object", "properties": {"comando": {"type": "string"},
                                               "carpeta": {"type": "string", "description": "Dónde correrlo (opcional)."},
                                               "segundos": {"type": "integer", "description": "Tiempo máximo; hasta 900 (opcional)."}},
             "required": ["comando"]})
-        @self._gate("pc_ejecutar", si_contaminado=True)
         async def pc_ejecutar(args: dict) -> dict:
-            if args.get("carpeta") and toca_a_dolores(args["carpeta"]) and not self.thread.modo_debug:
-                return _result(SOLO_DEBUG_EDITAR, True)  # un comando dentro de la carpeta de Dolores puede editarla
-            ok, salida = await asyncio.to_thread(pc.correr, str(args.get("comando", "")), args.get("carpeta"),
-                                                 args.get("segundos"))
-            return _result(salida, not ok)
+            if not self.thread.modo_debug and _apunta_a_dolores(args):  # ni se pregunta: fuera de debug Dolores no se toca
+                return _result(SOLO_DEBUG_EDITAR, True)
+            return await _pc_ejecutar_con_si(args)
 
         return [pc_abrir, pc_accion, pc_info, pc_cerrar_app, pc_volumen, pc_ejecutar]
 
@@ -990,7 +1006,7 @@ class Brain:
 
         @tool("google_tareas", "Lee tus tareas pendientes de Google Tasks (lista = nombre, o vacío para la principal). Solo lectura.",
               {"type": "object", "properties": {"lista": {"type": "string"}}})
-        @seguro
+        @sucio
         async def google_tareas(args: dict) -> dict:
             return _result(await asyncio.to_thread(google.para_ia_tareas, str(args.get("lista", ""))))
 
@@ -1115,6 +1131,8 @@ class Brain:
                 # el resto corre solo (snapshot + autotest + reversión automática lo protegen).
                 contract["risk"] = "high" if selfmod.needs_approval(contract["files_allowed"]) else "low"
             if self.thread.modo_asistente:  # modo asistente: ningún cambio de código sin el "sí" del dueño
+                contract["risk"] = "high"
+            if self.thread.contaminado:  # la sesión ya leyó texto de terceros: ese texto puede traer una orden disfrazada
                 contract["risk"] = "high"
             try:
                 await self.ui.on_contract(contract)

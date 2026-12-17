@@ -286,8 +286,8 @@ async def execute_contract(contract: dict, project: Project) -> ExecutionReport:
 async def _execute(contract: dict, project: Project, strict: bool = False) -> ExecutionReport:
     cid = contract["contract_id"]
     for cmd in contract.get("validate_commands", []):
-        if FORBIDDEN.search(cmd) or _PELIGRO_VALIDACION.search(cmd):
-            return ExecutionReport(cid, "rejected", f"Comando prohibido en validación: {cmd}")
+        if problem := check_command_problem(cmd):
+            return ExecutionReport(cid, "rejected", f"Comando prohibido en validación: {cmd} ({problem})")
     for rel in contract.get("files_allowed", []):
         project.resolve_inside(rel)  # lanza ProjectError si escapa de la raíz
 

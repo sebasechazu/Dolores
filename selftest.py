@@ -1258,9 +1258,9 @@ def _selfmod():
     assert selfmod.is_self(Project("dolores", selfmod.DOLORES_ROOT))
     assert not selfmod.is_self(Project("otro", Path(tempfile.mkdtemp())))
     assert any(cmd.endswith("selftest.py") for cmd in selfmod.SELF_VALIDATE)
-    for critical in (["dolores/executor.py"], ["public/dolores.css", "selftest.py"], ["./dolores/selfmod.py"], []):
+    for critical in (["dolores/executor.py"], ["app.py"], ["public/dolores.css", "selftest.py"], ["./dolores/selfmod.py"], []):
         assert selfmod.needs_approval(critical), critical
-    for safe in (["public/dolores.css"], ["dolores/voice.py", "prompts/dolores_system.md"], ["app.py"]):
+    for safe in (["public/dolores.css"], ["dolores/voice.py", "prompts/dolores_system.md"]):
         assert not selfmod.needs_approval(safe), safe
     # lstrip("./") volvía ".gitignore" en "gitignore" y se saltaba la aprobación; tampoco valían mayúsculas ni carpetas
     for critical in ([".gitignore"], [".chainlit/config.toml"], ["./.gitignore"], ["Dolores\Executor.py"],

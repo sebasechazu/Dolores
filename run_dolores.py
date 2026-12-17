@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CHAINLIT = [str(Path(sys.executable).with_name("chainlit.exe" if sys.platform == "win32" else "chainlit")),
-            "run", "app.py", "--headless", "--port", "8000"]
+            "run", "app.py", "--headless", "--host", "127.0.0.1", "--port", "8000"]
 RESTART_CODE = 75
 MAX_CRASHES = 5
 HEALTHY_AFTER_S = 30  # si vivió más que esto, el arranque se considera sano

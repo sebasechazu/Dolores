@@ -31,6 +31,8 @@ MEMORY_REL = "memoria"  # lo que Dolores aprendió: versionado aparte y preserva
 SAFETY_CRITICAL = frozenset({
     "dolores/executor.py", "dolores/selfmod.py", "dolores/project_manager.py", "dolores/strategist.py",
     "dolores/quick.py", "selftest.py", "run_dolores.py", ".gitignore", ".chainlit/config.toml",
+    "app.py", "dolores/pc.py", "dolores/filtro.py", "dolores/archivos.py", "dolores/google.py",
+    "dolores/pagina.py", "dolores/launcher.py",
 })
 
 
@@ -59,6 +61,11 @@ __pycache__/
 .files/
 .chainlit/translations/*
 !.chainlit/translations/es.json
+.env
+.env.*
+!.env.example
+*.pem
+*.key
 """
 
 

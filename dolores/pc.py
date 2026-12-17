@@ -104,7 +104,10 @@ def correr(comando: str, carpeta: str | None = None, segundos: int | None = None
     try:
         LOG.parent.mkdir(exist_ok=True)
         with LOG.open("a", encoding="utf-8") as f:
-            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')}\t{'ok' if ok else 'error'}\t{c!r}\t{salida[:300]!r}\n")
+            # el log queda en disco: también pasa por el filtro para que no deje secretos a la vista
+            cmd_log = filtro.revisar(c, "archivo").texto
+            salida_log = filtro.revisar(salida[:300], "archivo").texto
+            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')}\t{'ok' if ok else 'error'}\t{cmd_log!r}\t{salida_log!r}\n")
     except OSError:
         pass
     return ok, _limpio(salida)
