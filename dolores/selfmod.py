@@ -160,8 +160,9 @@ def _commit(message: str, paths: tuple[str, ...] | None = None) -> str:
 
 
 def memoria_ignorada() -> bool:
-    """True si .gitignore deja la memoria fuera de git: es personal y no debe llegar a GitHub."""
-    return subprocess.run(["git", "check-ignore", "-q", MEMORY_REL], cwd=DOLORES_ROOT).returncode == 0
+    """True si .gitignore deja la memoria fuera de git: es personal y no debe llegar a GitHub.
+    La barra final es necesaria: `memoria/` solo ignora directorios y en un clon limpio (CI) la carpeta no existe."""
+    return subprocess.run(["git", "check-ignore", "-q", MEMORY_REL + "/"], cwd=DOLORES_ROOT).returncode == 0
 
 
 def commit_memory() -> None:
