@@ -91,7 +91,7 @@
     stage.dataset.state = state;
     stage.innerHTML = `
       <div class="project"></div>
-      <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" >${ORB_CORE}${RINGS}</button>
+      <button id="dolores-orb" aria-label="Iniciar o detener la conversación de voz" ><canvas class="orb-canvas" aria-hidden="true"></canvas>${RINGS}</button>
       <button class="dolores-link history-btn" aria-label="Ver historial" title="Ver historial">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
       </button>`;
@@ -117,8 +117,108 @@
     stage.querySelector(".history-btn").addEventListener("click", () => stage.classList.add("hidden"));
     back.addEventListener("click", () => stage.classList.remove("hidden"));
     // Por si la visibilidad del stage cambia por otra vía (no solo por los botones).
-    new MutationObserver(syncMeters).observe(stage, { attributes: true, attributeFilter: ["class"] });
+    new MutationObserver(() => { syncMeters(); orbKick(); }).observe(stage, { attributes: true, attributeFilter: ["class"] });
     render();
+    setupOrb();
+  }
+
+  // Orbe en canvas (public/thinking-orbs-engine.js). Si el motor no carga queda la esfera CSS de siempre.
+  const ORB_STATES = {
+    idle: "breathing", back: "breathing",
+    loading: "connecting", preparing: "connecting", connecting: "connecting",
+    listening: "listening", thinking: "working", searching: "searching",
+    executing: "weaving", speaking: "composing", restarting: "shaping",
+    error: "breathing",
+  };
+  let orb = null;      // { canvas } cuando el motor cargó
+  let orbRaf = 0, orbStart = 0;
+  const reduceMq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+
+  function orbStateOf(s) { return ORB_STATES[s] || "breathing"; }
+
+  function parseColor(str) {
+    str = String(str || "").trim();
+    let m = /^#([0-9a-f]{6})$/i.exec(str);
+    if (m) { const n = parseInt(m[1], 16); return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }; }
+    m = /^#([0-9a-f]{3})$/i.exec(str);
+    if (m) { const h = m[1]; return { r: parseInt(h[0] + h[0], 16), g: parseInt(h[1] + h[1], 16), b: parseInt(h[2] + h[2], 16) }; }
+    m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(str);
+    if (m) return { r: Math.round(+m[1]), g: Math.round(+m[2]), b: Math.round(+m[3]) };
+    return null;
+  }
+
+  function orbActive() {
+    const stage = document.getElementById("dolores-stage");
+    return !!orb && !document.hidden && !!stage && !stage.classList.contains("hidden")
+      && state !== "error" && !(reduceMq && reduceMq.matches);
+  }
+
+  function drawOrb(t) {
+    const E = window.ThinkingOrbsEngine;
+    if (!orb || !E) return;
+    const size = orbSize();
+    if (!size) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const px = Math.max(1, Math.round(size * dpr));
+    if (orb.canvas.width !== px || orb.canvas.height !== px) { orb.canvas.width = px; orb.canvas.height = px; }
+    const ctx = orb.canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    const stage = document.getElementById("dolores-stage");
+    const ink = stage ? getComputedStyle(stage).getPropertyValue("--orb-ink") : "";
+    const tint = parseColor(ink) || { r: 217, g: 217, b: 217 };
+    const { mode, opts } = E.resolvePreset(orbStateOf(state), 64);
+    const frame = E.MODE_FRAMES[mode](size, t, opts);
+    E.paintFrame(ctx, frame, true, tint);
+  }
+
+  function orbSize() {
+    const btn = document.getElementById("dolores-orb");
+    return btn ? btn.clientWidth * 0.62 : 0;
+  }
+
+  function orbTick(ts) {
+    orbRaf = 0;
+    if (!orbActive()) { drawOrb(0); return; }
+    drawOrb((ts - orbStart) / 1000);
+    orbRaf = requestAnimationFrame(orbTick);
+  }
+
+  function orbKick() {
+    if (!orb) return;
+    if (orbActive()) {
+      if (!orbRaf) { orbStart = performance.now(); orbRaf = requestAnimationFrame(orbTick); }
+    } else {
+      if (orbRaf) { cancelAnimationFrame(orbRaf); orbRaf = 0; }
+      drawOrb(0);
+    }
+  }
+
+  function setupOrb() {
+    const btn = document.getElementById("dolores-orb");
+    if (!btn || btn.dataset.orbReady) return;
+    const canvas = btn.querySelector(".orb-canvas");
+    if (!canvas) return;
+    btn.dataset.orbReady = "1";
+    const fallback = () => {
+      if (!canvas.parentNode) return;
+      canvas.insertAdjacentHTML("beforebegin", ORB_CORE);
+      canvas.remove();
+      orb = null;
+    };
+    const start = () => {
+      if (!window.ThinkingOrbsEngine) return fallback();
+      orb = { canvas };
+      if (window.ResizeObserver) new ResizeObserver(() => { if (!orbRaf) drawOrb(0); }).observe(btn);
+      orbKick();
+    };
+    if (window.ThinkingOrbsEngine) return start();
+    const s = document.createElement("script");
+    s.src = "/public/thinking-orbs-engine.js";
+    s.onload = start;
+    s.onerror = fallback;
+    document.head.appendChild(s);
   }
 
   function render() {
@@ -134,6 +234,7 @@
     }
     lastModo = stage.dataset.modo;
     stage.dataset.agent = agent;                    // y con esto: violeta Claude, azul MiniMax, verde ejecutando
+    orbKick();
   }
 
   function setState(s) {
@@ -239,6 +340,9 @@
     if (next !== "listening" && next !== "idle") agent = msg.agent || "";  // pensando/ejecutando: color de quien trabaja
     setState(next);
   });
+
+  document.addEventListener("visibilitychange", orbKick);
+  if (reduceMq && reduceMq.addEventListener) reduceMq.addEventListener("change", orbKick);
 
   document.addEventListener("keydown", (e) => {
     if (e.code === "Space" && !e.repeat && !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
